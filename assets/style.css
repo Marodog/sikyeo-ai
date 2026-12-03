@@ -68,7 +68,11 @@ blockquote footer { margin-top: 8px; color: var(--dim); font-size: 0.85rem; }
 
 /* 미션 카드(첫 화면) */
 .missions { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
-.mission-card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; color: var(--text); text-decoration: none; }
+.mission-card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; color: var(--text); text-decoration: none; }
+.mission-card .body { padding: 18px 20px; }
+.mission-card .thumb { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #000; }
+.hero-thumb { margin: 0 0 20px; max-width: 480px; }
+.hero-thumb img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 14px; background: #000; }
 .mission-card:hover { border-color: var(--accent); }
 .mission-card .no { font-family: var(--head); font-weight: 800; color: var(--accent); font-size: 0.9rem; }
 .mission-card h3 { margin-top: 2px; font-size: 1.35rem; }
@@ -135,6 +139,7 @@ body.play iframe { flex: 1 1 auto; width: 100%; border: 0; display: block; min-h
 
 @media (min-width: 700px) {
   html { font-size: 18px; }
+  .mission-card.has-thumb { display: grid; grid-template-columns: 300px 1fr; align-items: center; }
   .timeline > li { grid-template-columns: 72px 1fr; }
   figure img.portrait { width: 240px; }
 }
