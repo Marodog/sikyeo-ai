@@ -135,6 +135,13 @@ body.play { height: 100vh; height: 100dvh; display: flex; flex-direction: column
 .playbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px; min-height: 44px; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
 .playbar a { display: inline-flex; align-items: center; min-height: 44px; }
 .playbar span { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.playbar .keys { display: none; color: var(--text); }
+.playbar .goal { color: var(--accent); font-weight: 700; flex: 0 0 auto; }
+.playbar .goal ~ .name, .playbar .name:has(~ .goal) { display: none; }
+.goal { color: var(--dim); }
+.goal b { color: var(--accent); }
+@media (min-width: 700px) and (hover: hover) { .playbar .keys { display: inline; } }
+@media (min-width: 1000px) { .playbar .name:has(~ .goal) { display: inline; } }
 body.play iframe { flex: 1 1 auto; width: 100%; border: 0; display: block; min-height: 0; }
 
 @media (min-width: 700px) {
