@@ -1,0 +1,1420 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="시킨 일 받기 (Overtime Bot): 떨어지는 지시를 받고 버그를 피하는 야근 로봇 게임. 시켜서 하는 AI 가 만들었다.">
+<title>시킨 일 받기 · Overtime Bot</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #0B0B0F; overflow: hidden; overscroll-behavior: none; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+// 시킨 일 받기 (Overtime Bot) v3 — 시켜서 하는 AI, 미션 003
+// 파일 하나. 그림과 소리는 전부 이 코드가 만든다. 바깥 서버로 요청을 보내지 않는다(광고·분석 도구 없음).
+// 주소 뒤에 붙일 수 있는 값: ?lang=en|ko (언어), ?locklang=1 (언어 단추를 숨기고 언어를 고정), ?nolinks=1 (채널·문의 고리를 숨긴다),
+//   ?share=주소 (결과 공유 글 끝에 붙일 웹 주소), ?host=출처 (이 게임을 실은 페이지의 출처. 주면 그 출처하고만 postMessage 를 주고받는다)
+// 다른 페이지 안(iframe)에 실렸을 때는 postMessage 규격 maro-guest/1 로도 같은 것을 정할 수 있다(아래 "바깥과 주고받기")
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+const Q = new URLSearchParams(location.search);
+// 겉옷(스킨): 글과 강조색만 바꾼 다른 판을 주소 하나로 보여 준다(?theme=cafe). 같은 게임을 다른 가게·브랜드용으로 바꾸는 데 무엇이 드는지 보여 주는 예시다
+const THEMES = {
+  cafe: {
+    accent: '#FFB84D', accent2: '#E09A30',
+    ko: { title: '주문 받기', credit: '시킨 일 받기의 예시 스킨 · 카페', task: '주문', goal: '목표: 사장님에게서 "고작이 아니네"를 듣는다', boss: '사장님', level: '영업 {0}시간째', weekend: '주말 영업 {0}시간째', rushSub: '사장님: 이것도, 이것도, 이것도!', whim: '손님의 변덕', g_task: '주문: 받으면 +10', e_whim: '손님의 변덕: 취소된 주문이 섞인다' },
+    en: { title: 'ORDER UP', credit: 'Sample skin of Overtime Bot · Cafe', task: 'Order', level: 'Open: hour {0}', weekend: 'Weekend: hour {0}', g_task: 'Order: +10' },
+    tasks: { ko: ['아메리카노', '카페 라떼', '카푸치노', '에스프레소', '바닐라 라떼', '녹차 라떼', '핫초코', '아이스티', '콜드브루', '카페 모카'], en: ['Americano', 'Caffe latte', 'Cappuccino', 'Espresso', 'Vanilla latte', 'Matcha latte', 'Hot choco', 'Iced tea', 'Cold brew', 'Mocha'] },
+  },
+};
+const TH = THEMES[Q.get('theme')] || null;
+const BG = '#0B0B0F', LIME = TH ? TH.accent : '#C8FF2E', LIME2 = TH ? TH.accent2 : '#A9D926', RED = '#FF4D5E', INK = '#F2F2F5', DIM = '#6B6B7A', AMBER = '#FFB84D', CYAN = '#5CC8FF', GOLD = '#FFD23E';
+const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif';
+const NOLINKS_BUILD = false;   // 바깥 고리를 금지하는 곳에 올릴 묶음은 이 값만 true 로 바꿔 만든다(release/upload/ 의 nolinks 묶음)
+const URL_CHANNEL = 'https://www.youtube.com/channel/UCAmpAVs5s3cY_aSNWoshFeA';   // @link (고리 없는 묶음을 만들 때 이 두 줄의 주소를 지운다)
+const URL_CONTACT = 'https://marodog.github.io/sikyeo-ai/contact/';   // @link
+// 바깥에서 정해 줄 수 있는 것들. 주소 뒤의 값으로 먼저 정하고, 실린 뒤에는 바깥 페이지가 init 으로 바꿀 수 있다
+const EMBED = (() => { try { return window.parent !== window; } catch (e) { return true; } })();
+// 웹 주소만 받는다. 식을 h[t]tp 로 적은 까닭: 고리 없는 묶음의 파일을 글자로 찾았을 때 주소처럼 보이는 것이 하나도 나오지 않게
+const WEB = /^h[t]tps?:/i;
+const okUrl = (v) => (typeof v === 'string' && WEB.test(v) && /^[a-z]+:\/\/[^\s"'<>]+$/i.test(v) && v.length < 300 ? v : null);
+let links = !NOLINKS_BUILD && Q.get('nolinks') !== '1';
+let langLocked = Q.get('locklang') === '1';
+let shareUrl = okUrl(Q.get('share'));
+const HOST = (() => { try { const h = Q.get('host'); return h ? new URL(h).origin : null; } catch (e) { return null; } })();
+
+// 저장: 이 브라우저에만 남는다. v2와 이름이 달라 기록이 섞이지 않는다. 저장이 막힌 창에서는 켜 둔 동안만 기억한다
+const SAVE_KEY = 'sikin-il-v3';
+const save = { plays: 0, best: 0, xp: 0, tasks: 0, badges: {}, sound: 1, lang: null, heard: {}, seen: {}, day: '', streak: 0, dailyDay: '', dailyBest: 0, bossBest: 0, bossPlays: 0 };
+try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (s && typeof s === 'object') Object.assign(save, s); if (!save.badges || typeof save.badges !== 'object') save.badges = {}; if (!save.heard || typeof save.heard !== 'object') save.heard = {}; if (!save.seen || typeof save.seen !== 'object') save.seen = {}; } catch (e) {}
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+
+// 글: 한국어와 영어
+let lang = Q.get('lang') || (langLocked ? null : save.lang) || ((navigator.language || 'ko').toLowerCase().startsWith('ko') ? 'ko' : 'en');
+if (lang !== 'ko' && lang !== 'en') lang = 'en';
+const STR = {
+  ko: {
+    credit: '시켜서 하는 AI · 미션 003 (v3)', title: '시킨 일 받기', task: '시킨 일', catchIt: '← 받으면 점수', avoid: '← 피한다',
+    rule1: '놓치거나 맞으면 배터리가 닳는다', rule2: '0%가 되면 끝. 갈수록 빨라진다', or: '또는', move: '좌우 이동',
+    ctl: '마우스: 움직이면 따라온다 · 휴대폰: 누른 채 좌우로', start: '스페이스 바 또는 화면을 누르면 시작', startTouch: '화면을 누르면 시작', focus: '키보드가 안 되면 게임 화면을 한 번 클릭',
+    career: '{0}판 출근 · 최고 {1}점 · {2}', score: '점수', battery: '배터리', level: '야근 {0}시간째', weekend: '주말 출근 {0}시간째', faster: '더 빨리 시킨다',
+    hintTouch: '화면을 누른 채 좌우로 끈다', hintKeys: '키보드로 좌우 이동 (마우스도 된다)', combo: '{0}연속',
+    over: '게임 오버', overLeft: '퇴근은 했다', whyBug: '버그에 감염됐다', whyMiss: '밀린 일에 깔렸다', pts: '점 · {0}번째 판',
+    stat1: '받은 일 {0}개 · {1}초 버팀', stat2: '버그 {0}번 · 놓침 {1}번', newBest: '최고 점수 갱신!', best: '최고 점수 {0}',
+    rank: '직급 {0}', rankNext: '{0}까지 {1}점', rankMax: '더 오를 직급이 없다', promoted: '승진! {0} → {1}',
+    newBadge: '새 도장: {0}', nextGoal: '다음 목표: {0}', allBadges: '도장을 다 모았다', again: '누르면 다시 하기',
+    share: '결과 공유', badges: '도장판 {0}/{1}', youtube: '▶ 만든 과정 보기', contact: '✉ 제작 문의', langBtn: 'English',
+    copied: '결과를 복사했다. 붙여 넣으면 된다', copyFail: '복사하지 못했다', linkFail: '새 창이 막혔다. 주소를 복사했다',
+    shareText: '시킨 일 받기(Overtime Bot) {0}점 · {1} · 주인의 한마디 “{2}” 이 기록, 깰 수 있나? #시켜서하는AI',
+    paused: '일시정지', resume: '계속하기', quit: '그만두기', pauseHint: 'P · Esc · 마우스 오른쪽 단추', hold: '잠깐 멈춤 (단추 위)',
+    soundOn: '소리 켬', soundOff: '소리 끔', close: '누르면 닫기', badgeHead: '도장판',
+    bug: '버그!', miss: '놓침 -12', charge: '충전 +25', urgent: '긴급!', bonus: '보너스', blocked: '막았다!', perfect: '완벽! +200',
+    coffee: '커피 타임', coffeeIntro: '커피가 떨어진다: 받으면 잠깐 느려진다', shieldIntro: '백신이 떨어진다: 버그를 한 번 막는다', goldIntro: '황금 지시가 떨어진다: +100',
+    rush: '몰아 시키기 ×2', rushSub: '주인: 이것도, 이것도, 이것도!', leave: '퇴근!', leaveSub: '+1,000 · 그런데 주말에도 나오란다',
+    careerLine: '누적 {0}점 · {1}판 · 받은 일 {2}개',
+    goal: '목표: 주인에게서 "고작이 아니네"를 듣는다', boss: '주인', bossNext: '다음 한마디까지 {0}점', bossTop: '더 들을 말이 없다', heard: '주인의 한마디 {0}/{1}',
+    daily: '오늘의 판 ({0})', dailyHud: '오늘의 판', dailyBest: '오늘의 판 · 오늘 최고 {0}점', streak: '연속 출근 {0}일째', dailyTip: '오늘의 판: 오늘은 누구에게나 근무 조건과 사건 차례가 같다 (T)',
+    whim: '주인의 변덕', whimSub: '회색 지시는 취소된 일이다. 받지 마라', cancel: '아니 그거 말고', wasted: '헛수고 -8',
+    fog: '회의 중', fogSub: '위쪽이 안 보인다', rain: '성과급!', rainSub: '황금 지시가 쏟아진다',
+    guide: '도감 {0}/{1}', events: '사건', keys1: '← → 또는 A D: 이동 · 스페이스: 시작', keys2: 'P: 멈춤 · M: 소리 · B: 도장판 · T: 오늘의 판 · O: 주인 모드', bossIncl: ' (주인 모드 {0}판 포함)', goalMark: '← 목표', attend: '{0}판 출근',
+    bossBtn: '주인 해 보기 (역할 바꾸기)', bossBtnBest: '주인 해 보기 · 최고 {0}초', bossHead: '주인 모드', bossSub: '화면을 눌러 일을 떨어뜨려라. 45초 안에 로봇을 방전시켜라',
+    bossTime: '남은 시간', bossPower: '지시력', bossRobot: '로봇', bossWin: '방전!', bossLose: '로봇이 버텼다', bossSec: '초',
+    bossResult: '{0}초 만에 방전시켰다 · 시킨 일 {1}개', bossResultLose: '45초 동안 시킨 일 {0}개 · 로봇 배터리 {1}% 남음', bossBest: '최고 기록 {0}초', bossNoBest: '아직 방전시킨 적이 없다', bossNewBest: '최고 기록 갱신!',
+    bossAgain: '누르면 다시 시키기', bossBack: '원래 게임으로', bossKeys: '← → 로 자리를 고르고 스페이스로 떨어뜨린다', bossTip: '요령: 로봇에게서 먼 쪽에 떨어뜨린다', bossEmpty: '지시력이 없다',
+    bossShareWin: '시킨 일 받기(Overtime Bot) 주인 모드: 로봇을 {0}초 만에 방전시켰다. 로봇의 한마디 “{1}” #시켜서하는AI', bossShareLose: '시킨 일 받기(Overtime Bot) 주인 모드: 로봇이 버텼다. 로봇의 한마디 “{1}” #시켜서하는AI',
+    near: '아슬! +{0}', lowbat: '배터리 부족', modHead: '오늘의 근무 조건', mods: '근무 조건 {0}/{1}',
+    g_task: '시킨 일: 받으면 +10', g_urgent: '긴급: +30, 빨리 떨어진다', g_bug: '버그: 맞으면 배터리 -34', g_charge: '충전: 배터리 +25', g_coffee: '커피: 4초 동안 느려진다', g_shield: '백신: 버그를 한 번 막는다', g_gold: '황금 지시: +100', g_cancel: '취소된 일: 받으면 -8',
+    e_rush: '몰아 시키기: 6초 동안 점수 2배', e_whim: '주인의 변덕: 취소된 일이 섞인다', e_fog: '회의 중: 위쪽이 가려진다', e_rain: '성과급: 황금 지시(+40)만 쏟아진다',
+  },
+  en: {
+    credit: 'AI That Does As Told · Mission 003 (v3)', title: 'OVERTIME BOT', task: 'Task', catchIt: '← catch for points', avoid: '← avoid',
+    rule1: 'Missing a task or hitting a bug drains the battery', rule2: 'At 0% it is over. It keeps getting faster', or: 'or', move: 'move',
+    ctl: 'Mouse: it follows · Phone: hold and drag', start: 'Press SPACE or tap to start', startTouch: 'Tap to start', focus: 'Click the game once if keys do nothing',
+    career: '{0} shifts · best {1} · {2}', score: 'SCORE', battery: 'Battery', level: 'Overtime: hour {0}', weekend: 'Weekend shift: hour {0}', faster: 'Orders come faster',
+    hintTouch: 'Hold and drag left / right', hintKeys: 'Move with the keyboard (mouse works too)', combo: '{0} streak',
+    over: 'GAME OVER', overLeft: 'You did clock out', whyBug: 'Infected by a bug', whyMiss: 'Buried under the backlog', pts: 'pts · shift #{0}',
+    stat1: '{0} tasks · survived {1}s', stat2: '{0} bugs · {1} missed', newBest: 'New best!', best: 'Best {0}',
+    rank: 'Rank: {0}', rankNext: '{1} pts to {0}', rankMax: 'Top rank reached', promoted: 'Promoted! {0} → {1}',
+    newBadge: 'New stamp: {0}', nextGoal: 'Next goal: {0}', allBadges: 'All stamps collected', again: 'Tap to play again',
+    share: 'Share result', badges: 'Stamps {0}/{1}', youtube: '▶ How it was made', contact: '✉ Hire us', langBtn: '한국어',
+    copied: 'Result copied. Paste it anywhere', copyFail: 'Could not copy', linkFail: 'Popup blocked. Link copied',
+    shareText: 'Overtime Bot: {0} pts · {1} · the Boss said “{2}” Can you beat it? #OvertimeBot',
+    paused: 'PAUSED', resume: 'Resume', quit: 'Quit', pauseHint: 'P · Esc · right mouse button', hold: 'On hold (over a button)',
+    soundOn: 'Sound on', soundOff: 'Sound off', close: 'Tap to close', badgeHead: 'Stamps',
+    bug: 'BUG!', miss: 'Missed -12', charge: 'Charge +25', urgent: 'URGENT!', bonus: 'BONUS', blocked: 'Blocked!', perfect: 'Perfect! +200',
+    coffee: 'Coffee time', coffeeIntro: 'Coffee incoming: catch it to slow things down', shieldIntro: 'Vaccine incoming: blocks one bug', goldIntro: 'Golden orders incoming: +100',
+    rush: 'RUSH ×2', rushSub: 'Boss: this, and this, and this!', leave: 'CLOCKED OUT!', leaveSub: '+1,000 · but you are called in for the weekend',
+    careerLine: '{0} pts total · {1} shifts · {2} tasks',
+    goal: 'Goal: make the Boss say "That is NOT nothing."', boss: 'BOSS', bossNext: '{0} pts to the next line', bossTop: 'Nothing left to hear', heard: 'Boss lines {0}/{1}',
+    daily: 'Daily shift ({0})', dailyHud: 'Daily shift', dailyBest: 'Daily shift · best today {0}', streak: 'Day {0} in a row', dailyTip: 'Daily shift: same condition and event order for everyone today (T)',
+    whim: 'CHANGE OF PLANS', whimSub: 'Grey orders are cancelled. Do not catch them', cancel: 'Not that one', wasted: 'Wasted -8',
+    fog: 'IN A MEETING', fogSub: 'The top is hidden', rain: 'BONUS DAY!', rainSub: 'Golden orders are raining',
+    guide: 'Field guide {0}/{1}', events: 'Events', keys1: '← → or A D: move · SPACE: start', keys2: 'P: pause · M: sound · B: stamps · T: daily · O: boss mode', bossIncl: ' (incl. {0} in Boss mode)', goalMark: '← goal', attend: '{0} shifts',
+    bossBtn: 'Be the Boss (swap roles)', bossBtnBest: 'Be the Boss · best {0}s', bossHead: 'BOSS MODE', bossSub: 'Tap to drop orders. Drain the robot within 45 seconds',
+    bossTime: 'TIME LEFT', bossPower: 'ORDERS', bossRobot: 'Robot', bossWin: 'DRAINED!', bossLose: 'THE ROBOT SURVIVED', bossSec: 's',
+    bossResult: 'Drained in {0}s · {1} orders given', bossResultLose: '{0} orders in 45s · robot battery {1}% left', bossBest: 'Best {0}s', bossNoBest: 'Not drained yet', bossNewBest: 'New best!',
+    bossAgain: 'Tap to try again', bossBack: 'Back to the game', bossKeys: '← → to aim, SPACE to drop', bossTip: 'Tip: drop them far from the robot', bossEmpty: 'No orders left',
+    bossShareWin: 'Overtime Bot, Boss mode: drained the robot in {0}s. The robot said “{1}” #OvertimeBot', bossShareLose: 'Overtime Bot, Boss mode: the robot survived. The robot said “{1}” #OvertimeBot',
+    near: 'Close! +{0}', lowbat: 'LOW BATTERY', modHead: "TODAY'S CONDITIONS", mods: 'Conditions {0}/{1}',
+    g_task: 'Task: +10', g_urgent: 'Urgent: +30, falls fast', g_bug: 'Bug: battery -34', g_charge: 'Charge: battery +25', g_coffee: 'Coffee: slow motion for 4s', g_shield: 'Vaccine: blocks one bug', g_gold: 'Golden order: +100', g_cancel: 'Cancelled: -8 if caught',
+    e_rush: 'Rush: double points for 6s', e_whim: 'Change of mind: cancelled orders mixed in', e_fog: 'Meeting: the top is hidden', e_rain: 'Bonus day: golden orders (+40) only',
+  },
+};
+if (TH) { Object.assign(STR.ko, TH.ko); Object.assign(STR.en, TH.en); }
+function T(k, ...a) { let s = (STR[lang] && STR[lang][k]) || STR.ko[k] || k; a.forEach((v, i) => { s = s.replace('{' + i + '}', v); });
+  if (lang === 'en' && a.length) s = s.replace(/(^|[^\d,.])1 (shift|task|bug|order)s\b/g, '$11 $2');   // 재개: 영어에서 "1 shifts"로 나오던 것
+  return s; }
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const TASKS = TH ? TH.tasks : {
+  ko: ['게임 만들어', '대본 써', '썸네일', '최저가 찾아', '번역해', '요약해', '버그 고쳐', '메일 써', '표 정리해', '검색해'],
+  en: ['Build a game', 'Write script', 'Thumbnail', 'Best price', 'Translate', 'Summarize', 'Fix the bug', 'Write email', 'Make a table', 'Search it'],
+};
+// 직급: 판과 판 사이에 쌓이는 누적 점수로 오른다. 겉모습만 바뀐다(점수에는 영향 없음)
+const RANKS = [
+  { xp: 0, ko: '인턴', en: 'Intern' }, { xp: 1000, ko: '사원', en: 'Staff' }, { xp: 3000, ko: '주임', en: 'Senior' }, { xp: 7000, ko: '대리', en: 'Assistant Mgr' },
+  { xp: 15000, ko: '과장', en: 'Manager' }, { xp: 30000, ko: '차장', en: 'Deputy GM' }, { xp: 50000, ko: '부장', en: 'General Mgr' }, { xp: 100000, ko: '임원', en: 'Executive' },
+];
+function rankOf(xp) { let r = 0; for (let i = 0; i < RANKS.length; i++) if (xp >= RANKS[i].xp) r = i; return r; }
+const rankName = (i) => RANKS[i][lang];
+// 도장: 한 번 받으면 남는다. 순서는 쉬운 것부터(게임 오버 화면의 "다음 목표"가 이 순서로 고른다)
+const BADGES = [
+  { id: 'first', ko: ['첫 출근', '한 판 하기'], en: ['First shift', 'Play once'] },
+  { id: 'combo20', ko: ['손이 빠르다', '20연속 받기'], en: ['Quick hands', '20 streak'] },
+  { id: 's3000', ko: ['밥값', '한 판에 3,000점'], en: ['Earning your keep', '3,000 pts in a shift'] },
+  { id: 'coffee3', ko: ['카페인', '한 판에 커피 3잔'], en: ['Caffeinated', '3 coffees in a shift'] },
+  { id: 'shield', ko: ['예방 접종', '백신으로 버그 막기'], en: ['Vaccinated', 'Block a bug with a vaccine'] },
+  { id: 'surv60', ko: ['야근 체질', '60초 버티기'], en: ['Night owl', 'Survive 60s'] },
+  { id: 'gold', ko: ['황금 손', '황금 지시 받기'], en: ['Golden touch', 'Catch a golden order'] },
+  { id: 'lowbat', ko: ['기사회생', '배터리 15% 이하에서 충전'], en: ['Back from the brink', 'Charge at 15% or less'] },
+  { id: 'rush', ko: ['다 받았다', '몰아 시키기를 하나도 안 놓치기'], en: ['Got them all', 'Miss nothing in a rush'] },
+  { id: 'nobug', ko: ['무결점', '버그 안 맞고 45초'], en: ['Bug-free', '45s without a bug'] },
+  { id: 'combo60', ko: ['쟁반의 달인', '60연속 받기'], en: ['Tray master', '60 streak'] },
+  { id: 'plays10', ko: ['개근', '10판 출근'], en: ['Perfect attendance', 'Play 10 shifts'] },
+  { id: 's8000', ko: ['에이스', '한 판에 8,000점'], en: ['Ace', '8,000 pts in a shift'] },
+  { id: 'leave', ko: ['퇴근', '120초 버티기'], en: ['Clocked out', 'Survive 120s'] },
+  { id: 'total500', ko: ['일 중독', '누적 500개 받기'], en: ['Workaholic', 'Catch 500 tasks in total'] },
+  { id: 'days3', ko: ['사흘 연속', '3일 연속 출근'], en: ['Three in a row', 'Play 3 days in a row'] },
+  { id: 'notgojak', ko: ['고작이 아니네', '주인에게서 그 말을 듣기'], en: ['Not nothing', 'Hear the Boss say it'] },
+];
+// 근무 조건: 세 번째 판부터 판마다 하나가 무작위로 붙는다(오늘의 판은 날짜로 정해져 그날 누구에게나 같다). 고르는 화면은 없다
+const MODS = [
+  { id: 'coffee', ko: ['커피 머신 수리', '커피가 두 배 자주 떨어진다'], en: ['Coffee machine fixed', 'Coffee falls twice as often'] },
+  { id: 'shield', ko: ['예방 접종일', '백신 하나를 갖고 시작한다'], en: ['Vaccination day', 'You start with one vaccine'] },
+  { id: 'urgent', ko: ['급한 날', '긴급이 두 배로 섞인다'], en: ['Urgent day', 'Twice as many urgent orders'] },
+  { id: 'tray', ko: ['큰 쟁반', '쟁반이 넓어진다'], en: ['Big tray', 'Your tray is wider'] },
+  { id: 'gold', ko: ['성과급 주간', '황금 지시가 처음부터 나온다'], en: ['Bonus week', 'Golden orders from the start'] },
+  { id: 'mult', ko: ['야근 수당', '연속 배수가 ×6까지 오른다'], en: ['Overtime pay', 'Streak multiplier goes up to ×6'] },
+  { id: 'rush', ko: ['말 많은 주인', '몰아 시키기가 9초로 길어진다'], en: ['Chatty Boss', 'Rush lasts 9 seconds'] },
+  { id: 'hard', ko: ['버그 많은 날', '버그가 늘고 점수는 1.5배'], en: ['Buggy day', 'More bugs, 1.5× points'] },
+];
+let mod = null;
+// 주인 모드(역할 바꾸기): 하는 사람이 주인이 되어 화면을 눌러 일을 떨어뜨리고, 로봇은 스스로 움직여 받는다. 45초 안에 로봇의 배터리를 0으로 만들면 이긴다.
+// 지시력(최대 5, 1초에 BOSS_REGEN 씩 찬다)이 있어야 떨어뜨릴 수 있다. 네 번째마다 "긴급"(더 빨리 떨어진다)이 나간다. 로봇은 닿을 수 있는 것 가운데 가장 먼저 닿는 것을 받으러 간다
+const BOSS_LIMIT = 45, BOSS_MAXP = 5, BOSS_REGEN = 1.4, BOT_SPEED = 125;
+let bossMode = false, bossPower = BOSS_MAXP, bossCursor = 50, bossDrops = 0, bossWon = false, bossTime = 0;
+const ROBOT_SAYS = {
+  ko: { nag: ['너무 많아요.', '천천히요…', '주인님?!', '퇴근하고 싶어요.', '이것도요?'], fast: '…주인님, 사람 맞으세요?', mid: '인정합니다. 퇴근시켜 주세요.', slow: '오, 좀 하시네요.', lose: '하... 그래서 주인님 솜씨가 고작 이거예요??' },
+  en: { nag: ['Too many.', 'Slow down...', 'Boss?!', 'I want to go home.', 'This one too?'], fast: '...Boss, are you even human?', mid: 'Fine. You win. Let me clock out.', slow: 'Oh. Not bad, Boss.', lose: 'Sigh... is THAT all you have got, Boss??' },
+};
+const robotLine = () => ROBOT_SAYS[lang][!bossWon ? 'lose' : bossTime < 15 ? 'fast' : bossTime < 25 ? 'mid' : 'slow'];
+const modIs = (id) => !!mod && mod.id === id;
+const maxMult = () => (modIs('mult') ? 6 : 5);
+// 주인의 잔소리: 판 도중에 주인이 한마디씩 던진다(5초에 한 번을 넘지 않는다). 점수와는 상관없다
+const NAG = {
+  ko: { start: ['자, 일하자.', '받아. 그냥 받기만 하면 돼.', '오늘도 야근이다.'], bug: ['또 버그야?', '그걸 왜 맞아?', '토큰 아깝다.'], miss: ['놓쳤네?', '그거 급한 건데.', '하나도 못 받아?'], combo: ['오.', '잘하네?', '계속해.', '그렇지.'], low: ['충전은 하고 일해.', '쓰러지면 안 된다.'], coffee: ['커피 마실 시간은 있나 보네.'], block: ['오, 막았네.'], near: ['아슬아슬하네.'], gold: ['그건 잘 받네.'] },
+  en: { start: ['Right. Back to work.', 'Just catch them. That is all.', 'Overtime again.'], bug: ['Another bug?', 'Why would you hit that?', 'What a waste of tokens.'], miss: ['You missed it?', 'That one was urgent.', 'Can you catch anything?'], combo: ['Oh.', 'Not bad?', 'Keep going.', 'There you go.'], low: ['Charge before you work.', 'Do not pass out on me.'], coffee: ['So you do have time for coffee.'], block: ['Oh, you blocked it.'], near: ['That was close.'], gold: ['That one you catch.'] },
+};
+let nagMsg = null, nagAt = 0;
+function nag(kind, force) {
+  if (state !== 'play' || (!force && (tPlay < nagAt || Math.random() < 0.35))) return;
+  const a = NAG[lang][kind]; nagMsg = { text: a[Math.floor(Math.random() * a.length)], t: 2.4 }; nagAt = tPlay + 5;
+}
+const badgeCount = () => BADGES.filter((b) => save.badges[b.id]).length;
+// 주인의 한마디: 판이 끝나면 점수에 따라 주인이 한마디 한다. 들은 말은 남는다. 일곱 번째 말("고작이 아니네.")이 이 게임의 목표다.
+// 문턱은 자동 조작으로 어림했다(evidence/checks/careful-v3.json: 조심스러운 자동 조작 30판의 점수 중앙 9,155, 12,000을 넘은 판 10, 20,000을 넘은 판 3, 최고 26,220)
+const VERDICTS = [
+  { min: 0, ko: '하... 고작 이거야??', en: 'Sigh... is THAT all??' },
+  { min: 800, ko: '내 소중한 토큰으로 한 게 이거야?', en: 'I spent my precious tokens on this?' },
+  { min: 2000, ko: '음. 하긴 했네.', en: 'Well. You did something.' },
+  { min: 3500, ko: '오, 좀 하는데?', en: 'Oh, not bad.' },
+  { min: 5500, ko: '이 정도면 쓸 만하다.', en: 'This is usable.' },
+  { min: 8000, ko: '…잘하네. 인정.', en: '...Okay. Respect.' },
+  { min: 12000, ko: '고작이 아니네.', en: 'That is NOT nothing.' },
+  { min: 20000, ko: '네가 주인 해라.', en: 'You be the boss.' },
+  { min: 30000, ko: '…월급 줄게.', en: '...Fine. You get a salary.' },
+];
+function verdictOf(sc) { let v = 0; for (let i = 0; i < VERDICTS.length; i++) if (sc >= VERDICTS[i].min) v = i; return v; }
+const heardCount = () => VERDICTS.filter((v, i) => save.heard[i]).length;
+// 날짜(이 기기의 시각). 오늘의 판과 연속 출근일에 쓴다
+function dayKey(d) { d = d || new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+function dayLabel() { const d = new Date(); return (d.getMonth() + 1) + '/' + d.getDate(); }
+// 난수: 보통 판은 Math.random, 오늘의 판은 날짜로 고정한 난수. 조각 같은 꾸밈은 늘 Math.random
+// 오늘의 판에서 누구에게나 같은 것: 근무 조건과 사건의 차례(종류). 떨어지는 것 하나하나는 같지 않다(같은 주사위를 쓰지만 무엇이 나오느냐가
+// 그 사람의 배터리·백신·커피와 그 순간의 시각에 달려 있다). 재개 전에는 "같은 차례로 떨어진다"고 적었는데 재 보니 34.5초부터 갈렸다.
+// 그래서 난수 줄기를 둘로 나눴다(rnd: 떨어지는 것, rndE: 사건). 사건의 종류는 실제 시각이 아니라 씨앗만으로 정해지는 예정 시각(evPlanT)으로 고른다
+let daily = false, seeded = false, rs = 1, rsE = 1, evPlanT = 18;
+let runNext = null, runNow = null;   // 바깥이 run { token, seed } 로 맡긴 다음 판의 표와 씨앗, 지금 판의 것
+function mb32(s) { let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+function rnd() { if (!seeded) return Math.random(); rs = rs + 0x6D2B79F5 | 0; return mb32(rs); }
+function rndE() { if (!seeded) return Math.random(); rsE = rsE + 0x6D2B79F5 | 0; return mb32(rsE); }
+let newBadges = [];
+function award(id) {
+  if (bossMode || save.badges[id]) return;   // 주인 모드에서는 도장을 주지 않는다
+  save.badges[id] = 1; newBadges.push(id); store();
+  const b = BADGES.find((x) => x.id === id);
+  if (state === 'play' && b) { toast(T('newBadge', b[lang][0]), 2.2); beep(988, 0.07, 'triangle', 0.06); beep(1319, 0.14, 'triangle', 0.06, 0, 0.07); }
+}
+
+// 화면: 경기장은 가로 100칸, 세로 HU칸. 화면 비율에 따라 HU가 달라진다.
+let vw = 0, vh = 0, dpr = 1, u = 1, fx = 0, HU = 180;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  vw = window.innerWidth; vh = window.innerHeight;
+  cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr);
+  const aspect = Math.max(0.46, Math.min(0.62, vw / vh));
+  const wpx = Math.min(vw, vh * aspect);
+  u = wpx / 100; fx = (vw - wpx) / 2; HU = vh / u;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// 상태
+const player = { x: 50, w: 18, h: 17, face: 0, mood: 0 };
+let items = [];
+let spawnT = 0;
+let tPlay = 0;
+let score = 0, combo = 0, battery = 100, caught = 0, maxCombo = 0;
+let state = 'title';   // title | play | over
+let paused = false, hoverHold = false, panel = null;   // panel: 'badges' 이면 도장판을 덮어 그린다
+let overT = 0, newBest = false, overWhy = '';
+let pops = [];   // 떠오르는 글자
+let shake = 0, flash = 0, lastHit = '';
+let shownLevel = 1;
+let banner = null;   // 가운데 뜨는 알림 { t, a, b, color }
+let stat = { bug: 0, miss: 0, charge: 0, coffee: 0 };
+let chargeAt = 12, coffeeAt = 24, shieldAt = 36;
+let slowT = 0, shield = false, left = false;
+// 사건: 18초부터, 끝난 뒤 14~20초마다 하나. rush 몰아 시키기 / whim 주인의 변덕 / fog 회의 중 / rain 성과급
+let ev = null, evAt = 18, evCount = 0, evLast = '';
+const evIs = (t) => !!ev && ev.type === t;
+const EV_DUR = { rush: 6, whim: 7, fog: 6, rain: 4 };
+let verdict = 0, verdictNew = false;
+let intro = {};      // 이번 판에 새 물건 안내를 띄웠는가
+let rankBefore = 0;
+let missFlash = 0, hitStop = 0, squash = 0, lowBeepAt = 0, lean = 0, prevPX = 50;
+let toastMsg = null; // 아래쪽에 잠깐 뜨는 글 { text, t }
+function toast(text, sec) { toastMsg = { text, t: sec || 2 }; }
+let parts = [];  // 튀는 조각
+function burst(x, y, n, color, spread) {
+  for (let i = 0; i < n; i++) parts.push({ x, y, vx: (Math.random() - 0.5) * spread, vy: -20 - Math.random() * 45, t: 0, color, s: 1 + Math.random() * 1.4 });
+}
+function spill() {  // 쌓인 카드를 쏟는다
+  const n = Math.min(combo, 10);
+  for (let i = 0; i < n; i++) parts.push({ x: player.x, y: HU - 24 - 3 - i * 2.6, vx: (Math.random() - 0.5) * 90, vy: -30 - Math.random() * 50, t: 0, color: LIME, s: 0, card: true, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14 });
+}
+// 바깥(게임을 실어 주는 페이지)에서 쓸 수 있는 자리. 게임은 아무 데도 연락하지 않는다. 바깥 페이지가 window.onSikinEvent 를 달아 두면 불러 줄 뿐이다
+function emit(name, data) { try { if (typeof window.onSikinEvent === 'function') window.onSikinEvent(name, data || {}); } catch (e) {} post(name, data); }
+// 바깥과 주고받기(maro-guest/1): 다른 페이지 안에 실렸을 때만 쓴다. 서버로 가는 요청이 아니라 이 게임을 실은 창(window.parent)에 건네는 쪽지다.
+//  봉투: { source: 'maro-guest', v: 1, type, payload }
+//  게임 → 바깥: ready, start, pause, resume, gameover, share        바깥 → 게임: init { lang, lockLang, links, muted, shareUrl }, pause, resume, mute, lock, run { token, seed }
+//  받는 쪽지는 이 게임을 실은 창이 보낸 것만 본다. ?host=출처 를 주면 그 출처하고만 주고받는다
+function post(type, payload) { if (!EMBED) return; try { window.parent.postMessage({ source: 'maro-guest', v: 1, type, payload: payload || {} }, HOST || '*'); } catch (e) {} }
+
+// 소리: 파일 없이 코드로 만든다
+let ac = null, master = null, sfxGain = null, noiseBuf = null;
+let soundOn = save.sound !== 0;
+let extMute = false, locked = false;   // 바깥 페이지가 건 것: 소리 끄기(사용자의 설정은 건드리지 않는다), 입력 잠금(광고가 뜬 동안 판이 다시 시작되지 않게)
+function audioInit() {
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      master = ac.createGain(); master.gain.value = soundOn && !extMute ? 1 : 0; master.connect(ac.destination);
+      sfxGain = ac.createGain(); sfxGain.connect(master);
+      noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.25), ac.sampleRate);
+      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state !== 'running') ac.resume();   // 아이폰은 다른 앱에 다녀오면 'interrupted' 가 된다. 사람이 누를 때마다 다시 켠다
+  } catch (e) { ac = null; }
+}
+function beep(f, dur, type, vol, slide, delay) {
+  if (!ac) return;
+  try {
+    const t = ac.currentTime + (delay || 0);
+    const o = ac.createOscillator(), v = ac.createGain();
+    o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t + dur);
+    v.gain.setValueAtTime(vol || 0.06, t); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(v); v.connect(sfxGain); o.start(t); o.stop(t + dur + 0.02);
+  } catch (e) {}
+}
+function applyGain() {
+  if (ac && master) { try { const t = ac.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(soundOn && !extMute ? 1 : 0, t + 0.06); } catch (e) {} }
+}
+function setSound(on) {  // 음악과 효과음을 한꺼번에 켜고 끈다(v2는 음악만 껐다)
+  soundOn = !!on; save.sound = soundOn ? 1 : 0; store(); applyGain();
+}
+
+// 배경음악: 가단조. v2의 가락을 그대로 쓰되, v3에서는 게임 속도를 따라간다.
+//  - 빠르기: 떨어지는 속도가 처음의 1배일 때 1분에 120박, 가장 빠를 때(3.33배) 184박. 한 음마다 그때의 속도로 다시 정한다
+//  - 층: 속도가 1.25배를 넘으면 하이햇, 1.7배를 넘으면 킥과 8분음표 베이스, 2.3배를 넘으면 스네어와 16분음표 아르페지오가 더해진다
+//  - 조: 기본 속도가 2.3배를 넘으면(약 58초부터) 다음 두 마디의 첫 박에서 온음 올린다(가단조 → 나단조). 한 판 안에서는 다시 내려가지 않는다
+//  - 커피로 느려지면 음악도 느려지고, 몰아 시키기 때는 조금 더 빨라진다
+const MUSIC_VOL = 0.7;
+const STEPS = 64;
+let musicGain = null, musicStep = 0, musicNext = 0, musicPlaying = false, musicKey = 1;
+const KEY_UP = Math.pow(2, 2 / 12);
+const N = { A1: 55, C2: 65.41, F1: 43.65, G1: 49, E2: 82.41, A2: 110, C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196, A3: 220, B3: 246.94, C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392, A4: 440, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880 };
+const BASS = [N.A3, N.F3, N.C3, N.G3];
+const ARP = [[N.A3, N.C4, N.E4, N.C4], [N.A3, N.C4, N.F4, N.C4], [N.G3, N.C4, N.E4, N.C4], [N.G3, N.B3, N.D4, N.B3]];
+const LEAD = [
+  N.A4, 0, N.C5, 0, N.E5, 0, N.D5, N.C5,  N.A4, 0, N.C5, 0, N.D5, 0, N.E5, 0,
+  N.C5, 0, N.A4, 0, N.C5, 0, N.D5, N.C5,  N.A4, 0, N.G4, 0, N.A4, 0, 0, 0,
+  N.G4, 0, N.C5, 0, N.E5, 0, N.G5, N.E5,  N.D5, 0, N.C5, 0, N.D5, 0, N.E5, 0,
+  N.D5, 0, N.B4, 0, N.G4, 0, N.B4, N.D5,  N.E5, 0, N.D5, 0, N.B4, 0, 0, 0,
+];
+const LEAD_B = [
+  N.E5, 0, N.E5, N.D5, N.C5, 0, N.A4, 0,  N.C5, 0, N.D5, 0, N.E5, 0, N.G5, 0,
+  N.A5, 0, N.G5, 0, N.E5, 0, N.C5, 0,  N.D5, 0, N.C5, 0, N.A4, 0, 0, 0,
+  N.E5, 0, N.G5, 0, N.E5, 0, N.C5, N.D5,  N.E5, 0, N.D5, 0, N.C5, 0, N.G4, 0,
+  N.B4, 0, N.D5, 0, N.G5, 0, N.D5, 0,  N.B4, 0, N.A4, 0, N.G4, 0, 0, 0,
+];
+function tone(f, t, dur, type, vol) {
+  const o = ac.createOscillator(), v = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + 0.012);
+  v.gain.setValueAtTime(vol, t + dur * 0.55); v.gain.linearRampToValueAtTime(0, t + dur);
+  o.connect(v); v.connect(musicGain); o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(t, dur, vol, freq, kind) {  // 하이햇·스네어: 잡음을 걸러서 짧게
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), v = ac.createGain();
+  s.buffer = noiseBuf; f.type = kind; f.frequency.value = freq;
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + 0.003); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(v); v.connect(musicGain); s.start(t); s.stop(t + dur + 0.02);
+}
+function kick(t, vol) {
+  const o = ac.createOscillator(), v = ac.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(52, t + 0.09);
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + 0.004); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+  o.connect(v); v.connect(musicGain); o.start(t); o.stop(t + 0.16);
+}
+function speedRatio() { return state === 'play' ? 3.0 / fallTimeNow() : 1; }   // 처음 속도의 몇 배인가(1 ~ 3.33, 몰아 시키기 때 조금 더)
+function musicBpm() { return 120 + Math.max(0, Math.min(1, (speedRatio() - 1) / 2.33)) * 64; }
+function tension() { const r = speedRatio(); return r < 1.25 ? 0 : r < 1.7 ? 1 : r < 2.3 ? 2 : 3; }
+function musicStart() {
+  if (!ac) return;
+  try {
+    if (!musicGain) { musicGain = ac.createGain(); musicGain.connect(master); }
+    musicGain.gain.cancelScheduledValues(ac.currentTime);
+    musicGain.gain.setValueAtTime(MUSIC_VOL, ac.currentTime);
+    musicStep = 0; musicNext = ac.currentTime + 0.3; musicPlaying = true; musicKey = 1;
+  } catch (e) {}
+}
+function musicFade(to, sec) {
+  if (!ac || !musicGain) return;
+  try { const t = ac.currentTime; musicGain.gain.cancelScheduledValues(t); musicGain.gain.setValueAtTime(musicGain.gain.value, t); musicGain.gain.linearRampToValueAtTime(to, t + sec); } catch (e) {}
+}
+function musicStop() { musicPlaying = false; musicFade(0, 0.25); }
+function musicTick() {  // 매 화면마다 불린다. 0.4초 앞까지의 음을 미리 걸어 둔다
+  if (!ac || !musicPlaying || paused || !musicGain || ac.state !== 'running') return;
+  try {
+    if (musicNext < ac.currentTime) musicNext = ac.currentTime + 0.05;   // 탭이 가려졌다 돌아온 경우
+    while (musicNext < ac.currentTime + 0.4) {
+      const step = 30 / musicBpm(), tl = tension();   // 8분음표 하나의 길이(초)
+      const s = musicStep % STEPS, bar2 = Math.floor(s / 16), t = musicNext;
+      if (s % 16 === 0 && musicKey === 1 && state === 'play' && 3.0 / fallTime() >= 2.3) musicKey = KEY_UP;
+      const K = musicKey;
+      if (tl < 2) { if (s % 2 === 0) tone(BASS[bar2] * K, t, step * (s % 8 === 6 ? 1 : 1.8), 'triangle', 0.030); }
+      else tone(BASS[bar2] * K * (tl >= 3 && s % 2 ? 2 : 1), t, step * 0.9, 'triangle', s % 2 ? 0.020 : 0.028);
+      tone(ARP[bar2][s % 4] * K, t, step * 0.9, 'sine', 0.010);
+      if (tl >= 3) tone(ARP[bar2][(s + 2) % 4] * 2 * K, t + step / 2, step * 0.45, 'sine', 0.006);
+      const lead = Math.floor(musicStep / STEPS) % 2 ? LEAD_B : LEAD;
+      if (lead[s]) tone(lead[s] * K, t, step * (lead[(s + 1) % STEPS] ? 0.95 : 1.7), 'triangle', 0.016);
+      if (tl >= 1 && (tl >= 2 || s % 2 === 1)) noise(t, 0.04, s % 2 ? 0.030 : 0.015, 7000, 'highpass');
+      if (tl >= 2 && (s % 4 === 0 || (tl >= 3 && s % 8 === 6))) kick(t, 0.07);
+      if (tl >= 3 && s % 8 === 4) noise(t, 0.1, 0.036, 1900, 'bandpass');
+      musicStep++; musicNext += step;
+    }
+  } catch (e) {}
+}
+
+// 배경의 빌딩: 경기장 아래쪽에 낮게 깔린다(꾸밈. 떨어지는 것이 잘 보이게 아주 어둡게 그린다). 불 켜진 창은 단계가 오를수록 줄어든다(다들 퇴근한다)
+const towers = [];
+(function () { let x = -2; while (x < 100) { const w = 7 + Math.random() * 9, h = 12 + Math.random() * 30, win = []; for (let wy = 3; wy < h - 2; wy += 3.4) for (let wx = 1.6; wx < w - 1.8; wx += 2.6) win.push({ x: wx, y: wy, on: Math.random() }); towers.push({ x, w, h, win }); x += w + 0.8; } })();
+function drawTowers() {
+  const lit = state === 'play' ? Math.max(0.12, 0.62 - (level() - 1) * 0.055) : 0.5, base = HU - 7;
+  for (const t of towers) {
+    g.fillStyle = '#101019'; g.fillRect(t.x, base - t.h, t.w, t.h);
+    g.fillStyle = left && state === 'play' ? '#2A3A30' : '#2B2A1C';
+    for (const w of t.win) if (w.on < lit) g.fillRect(t.x + w.x, base - t.h + w.y, 1.1, 1.5);
+  }
+}
+// 배경에 흐르는 점
+const dots = [];
+for (let i = 0; i < 26; i++) dots.push({ x: Math.random() * 100, y: Math.random(), s: 0.4 + Math.random() * 0.9 });
+
+// 단추: 그릴 때마다 목록을 다시 만든다. 눌리는 범위는 화면에서 최소 44px
+let btns = [];
+function button(id, x, y, w, h, label, fn, o) {
+  o = o || {};
+  const col = o.color || INK;
+  g.globalAlpha = o.alpha == null ? 1 : o.alpha;
+  g.strokeStyle = col; g.lineWidth = 0.5; g.fillStyle = o.fill || 'rgba(11,11,15,0.88)';
+  rr(x, y, w, h, Math.min(2, h / 3)); g.fill(); g.stroke();
+  if (o.icon) o.icon(x + w / 2, y + h / 2, Math.min(w, h), col);
+  else { g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(label, x + w / 2, y + h / 2 + 0.2, w - 3, o.size || 3.6, 700); }
+  g.globalAlpha = 1;
+  btns.push({ id, px: fx + x * u, py: y * u, pw: w * u, ph: h * u, fn });
+}
+function btnAt(e, pad) {
+  let hit = null, bd = 1e9;
+  for (const b of btns) {
+    const ax = pad ? Math.max(0, (44 - b.pw) / 2) : 0, ay = pad ? Math.max(0, (44 - b.ph) / 2) : 0;
+    if (e.clientX >= b.px - ax && e.clientX <= b.px + b.pw + ax && e.clientY >= b.py - ay && e.clientY <= b.py + b.ph + ay) {
+      const d = Math.hypot(e.clientX - (b.px + b.pw / 2), e.clientY - (b.py + b.ph / 2));
+      if (d < bd) { bd = d; hit = b; }
+    }
+  }
+  return hit;
+}
+// 소리·일시정지 단추의 자리. 옆에 빈 곳이 있으면(가로 화면, 컴퓨터) 경기장 밖 왼쪽에 크게, 없으면(휴대폰 세로) 맨 위 불투명한 띠 가운데.
+// v2에서는 경기장 왼쪽 위에 있어서 그 자리를 지나는 카드를 가렸다
+function hudRects() {
+  if (fx >= 60) { const s = Math.min(52, fx - 12) / u, x = -(s + 6 / u); return [{ x, y: 6 / u, w: s, h: s }, { x, y: 6 / u + s + 8 / u, w: s, h: s }]; }
+  return [{ x: 40.5, y: 7.6, w: 9, h: 7 }, { x: 50.5, y: 7.6, w: 9, h: 7 }];
+}
+function iconSound(cx, cy, s, col) {
+  g.fillStyle = col; g.strokeStyle = col; g.lineWidth = s * 0.07;
+  g.beginPath(); g.moveTo(cx - s * 0.28, cy - s * 0.1); g.lineTo(cx - s * 0.12, cy - s * 0.1); g.lineTo(cx + s * 0.06, cy - s * 0.26); g.lineTo(cx + s * 0.06, cy + s * 0.26); g.lineTo(cx - s * 0.12, cy + s * 0.1); g.lineTo(cx - s * 0.28, cy + s * 0.1); g.closePath(); g.fill();
+  if (soundOn) { g.beginPath(); g.arc(cx + s * 0.08, cy, s * 0.16, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(cx + s * 0.08, cy, s * 0.27, -0.9, 0.9); g.stroke(); }
+  else { g.strokeStyle = RED; g.beginPath(); g.moveTo(cx + s * 0.14, cy - s * 0.14); g.lineTo(cx + s * 0.34, cy + s * 0.14); g.moveTo(cx + s * 0.34, cy - s * 0.14); g.lineTo(cx + s * 0.14, cy + s * 0.14); g.stroke(); }
+}
+function iconPause(cx, cy, s, col) { g.fillStyle = col; g.fillRect(cx - s * 0.18, cy - s * 0.22, s * 0.12, s * 0.44); g.fillRect(cx + s * 0.06, cy - s * 0.22, s * 0.12, s * 0.44); }
+function drawHudBtns() {
+  const r = hudRects();
+  button('sound', r[0].x, r[0].y, r[0].w, r[0].h, '', () => setSound(!soundOn), { icon: iconSound, color: soundOn ? LIME : DIM });
+  if (state === 'play' && !paused) button('pause', r[1].x, r[1].y, r[1].w, r[1].h, '', () => setPaused(true), { icon: iconPause, color: INK });
+}
+function openLink(url) {
+  let w = null;
+  try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) {}
+  if (!w) copyText(url, T('linkFail'));   // 새 창이 막힌 곳(틀 안 등)에서는 주소를 복사하고 그렇게 알린다
+}
+function copyText(text, okMsg) {
+  const done = (ok) => { if (okMsg) toast(ok ? okMsg : T('copyFail'), 2.4); };
+  // 다른 페이지 안에 실렸을 때는 옛 방식부터 쓴다(새 방식은 틀이 허락하지 않으면 브라우저가 막고 콘솔에 오류를 남긴다)
+  if (EMBED && legacyCopy(text)) { done(true); return; }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(() => done(true), () => done(legacyCopy(text))); return; }
+  } catch (e) {}
+  done(legacyCopy(text));
+}
+function legacyCopy(text) {
+  try { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
+}
+function shareResult() {
+  let text = bossMode ? T(bossWon ? 'bossShareWin' : 'bossShareLose', bossTime.toFixed(1), robotLine()) : T('shareText', fmt(score), rankName(rankOf(save.xp)), VERDICTS[verdict][lang]);
+  // 붙이는 주소: 바깥에서 정해 준 것이 있으면 그것. 없으면, 혼자 열렸을 때만 이 페이지의 주소(다른 페이지 안에 실렸을 때 이 파일의 주소는 남에게 쓸모가 없다)
+  if (shareUrl) text += ' ' + shareUrl;
+  else if (!EMBED && WEB.test(location.protocol)) text += ' ' + location.href.split('?')[0];
+  copyText(text, T('copied'));
+  emit('share', { score, text });
+}
+function setTitle() { document.title = TH ? T('title') : lang === 'ko' ? '시킨 일 받기 · Overtime Bot' : 'Overtime Bot'; }
+function setLang(l) { lang = l; save.lang = l; store(); document.documentElement.lang = l; setTitle(); }
+document.documentElement.lang = lang; setTitle();
+
+// 입력
+const keys = {};
+let targetX = null;
+let usedKeys = false, touchUser = false, steered = 0;
+// 손가락만 쓰는 기기(휴대폰·태블릿)인가. 타이틀 화면의 조작 안내를 고르는 데만 쓴다(재개: 휴대폰에서도 자판 그림과 '스페이스 바'가 보였다)
+const COARSE = (() => { try { return window.matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; } })();
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+window.addEventListener('keydown', (e) => {
+  audioInit();
+  // e.key 는 한글 입력 상태에서 A가 'ㅁ'으로 들어온다. 자판 위치(e.code)로 본다
+  keys[e.code] = true;
+  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) { targetX = null; usedKeys = true; }
+  if (!e.repeat && e.code === 'KeyM') setSound(!soundOn);
+  if (!e.repeat && (e.code === 'KeyP' || e.code === 'Escape')) { if (panel) panel = null; else if (state === 'play') setPaused(!paused); }
+  if (!e.repeat && e.code === 'KeyB' && state !== 'play') panel = panel ? null : 'badges';
+  if (!e.repeat && e.code === 'KeyT' && state === 'title' && !panel && !locked) startGame(true);
+  if (!e.repeat && e.code === 'KeyO' && state === 'title' && !panel && !locked) startBoss();
+  if (!e.repeat && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) press();
+  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; ptrs.clear(); ptrId = null; ptrDown = false; pend = null; if (state === 'play') setPaused(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') setPaused(true); });
+function ptrX(e) { return (e.clientX - fx) / u; }
+// 마우스로 로봇을 끄는 것은 경기장 안, HUD 띠 아래에서만. 단추를 누르러 경기장 밖으로 나가면 로봇은 마지막 자리에 선다
+function inField(e) { const x = ptrX(e), y = e.clientY / u; return x >= 0 && x <= 100 && y > 16; }
+// 손가락마다 따로 센다. 두 번째 손가락이 닿았다 떨어져도 끌기가 끊기지 않는다(가장 나중에 닿은 손가락을 따라간다)
+let ptrDown = false, ptrId = null, pend = null;   // pend: 단추 위에서 시작한 누름. 움직이지 않고 떼면 단추, 움직이면 끌기로 친다
+const ptrs = new Map();
+cv.addEventListener('pointerdown', (e) => {
+  audioInit(); e.preventDefault();
+  try { window.focus(); } catch (err) {}
+  if (locked) return;
+  touchUser = e.pointerType === 'touch';
+  if (e.pointerType === 'mouse' && e.button === 2) { if (state === 'play') setPaused(!paused); return; }   // 마우스 오른쪽 단추: 일시정지
+  const b = btnAt(e, true);
+  if (b) {
+    pend = { id: e.pointerId, b, x0: e.clientX, y0: e.clientY };
+    if (state === 'play' && !paused && e.pointerType !== 'mouse') { ptrs.set(e.pointerId, ptrX(e)); ptrId = e.pointerId; ptrDown = true; }
+    return;
+  }
+  if (panel) { panel = null; return; }
+  ptrs.set(e.pointerId, ptrX(e)); ptrId = e.pointerId; ptrDown = true;
+  if (state === 'play' && !paused && bossMode) { if (inField(e)) { bossCursor = Math.max(13, Math.min(87, ptrX(e))); targetX = bossCursor; bossDrop(bossCursor); } return; }
+  if (state === 'play' && !paused) { if (e.pointerType !== 'mouse' || inField(e)) targetX = ptrX(e); } else press();
+});
+// 마우스로 단추를 누르러 가는 길에 로봇이 끌려오던 것(v2): 마우스가 단추 위에 오면 판을 잠깐 멈추고,
+// 로봇을 "단추 쪽으로 한 방향으로 움직이기 시작한 순간"의 자리로 되돌린다(1.5초 안쪽의 움직임만)
+let mLastX = 0, mLastT = 0, mDir = 0, sweepX = 50, sweepT = 0;
+cv.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') {
+    const now = performance.now(), dir = Math.sign(e.clientX - mLastX);
+    if (dir !== 0 && (dir !== mDir || now - mLastT > 90)) { mDir = dir; sweepX = player.x; sweepT = now; }
+    mLastX = e.clientX; mLastT = now;
+    const was = hoverHold;
+    hoverHold = state === 'play' && !paused && !!btnAt(e, false);
+    if (hoverHold && !was) { if (now - sweepT < 1500) player.x = sweepX; targetX = null; }
+  }
+  if (pend && e.pointerId === pend.id) {
+    if (Math.hypot(e.clientX - pend.x0, e.clientY - pend.y0) < 14) return;
+    pend = null;   // 단추에서 시작했지만 끌었다: 끌기로 친다(v2에서는 소리만 바뀌고 로봇이 안 따라왔다)
+  }
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, ptrX(e));
+  if (e.pointerType === 'mouse') { if (inField(e)) { if (targetX != null) steered += Math.abs(ptrX(e) - targetX); targetX = ptrX(e); } }
+  else if (ptrDown && e.pointerId === ptrId) { steered += 1; targetX = ptrX(e); }
+});
+function ptrEnd(e) {
+  ptrs.delete(e.pointerId);
+  if (e.pointerId === ptrId) {
+    ptrId = null;
+    for (const [id, x] of ptrs) { ptrId = id; if (state === 'play') targetX = x; }   // 아직 닿아 있는 손가락으로 넘어간다
+  }
+  ptrDown = ptrs.size > 0;
+}
+window.addEventListener('pointerup', (e) => {
+  audioInit();
+  if (pend && e.pointerId === pend.id) { const b = pend.b; pend = null; ptrEnd(e); try { b.fn(); } catch (err) {} return; }
+  ptrEnd(e);
+});
+window.addEventListener('pointercancel', (e) => { if (pend && e.pointerId === pend.id) pend = null; ptrEnd(e); });
+// 첫 탭에 소리가 안 켜지던 것(v2). 누르는 순간(pointerdown)은 브라우저에 따라 "사용자 조작"으로 쳐 주지 않는다. 떼는 순간에도 한 번 더 켠다
+window.addEventListener('touchend', audioInit, { passive: true });
+window.addEventListener('click', audioInit);
+// 화면을 돌리거나 창 크기가 바뀌면 세로 칸 수(HU)가 달라진다. 떨어지던 것들의 높이를 같은 비율로 옮긴다
+let prevHU = HU;
+window.addEventListener('resize', () => {
+  const k = HU / prevHU; prevHU = HU;
+  if (!(k > 0) || k === 1) return;
+  for (const it of items) { it.y *= k; it.vy *= k; }
+  for (const p of parts) p.y *= k;
+  for (const p of pops) p.y *= k;
+});
+function setPaused(p) {
+  if (state !== 'play') { paused = false; return; }
+  if (paused === !!p) return;
+  paused = !!p; hoverHold = false;
+  if (paused) { musicFade(0, 0.1); emit('pause'); }
+  else { musicFade(MUSIC_VOL, 0.15); last = performance.now(); emit('resume'); }
+}
+function quitToTitle() { paused = false; bossMode = false; state = 'title'; items = []; pops = []; parts = []; combo = 0; banner = null; musicStop(); }
+// 게임을 실어 주는 페이지가 부를 수 있다(예: 광고를 띄우는 동안 멈추고 소리를 끈다). 이 파일에는 그런 페이지의 코드가 없다
+function applyInit(c) {  // 바깥이 정해 주는 것. 저장(이 사람의 설정)은 건드리지 않는다
+  if (!c || typeof c !== 'object') return;
+  if (c.lang === 'ko' || c.lang === 'en') { lang = c.lang; document.documentElement.lang = lang; setTitle(); }
+  if ('lockLang' in c) langLocked = !!c.lockLang;
+  if ('links' in c) links = !NOLINKS_BUILD && !!c.links;
+  if ('muted' in c) { extMute = !!c.muted; applyGain(); }
+  if ('shareUrl' in c) shareUrl = okUrl(c.shareUrl);
+}
+// 판마다의 표(token)와 씨앗(seed): 바깥이 다음 보통 판에 붙일 것을 맡긴다. 게임은 표를 읽지 않고 start·gameover 에 그대로 실어 돌려준다.
+// 이 게임은 화면이 그려지는 간격으로 시간이 가서, 씨앗이 같아도 서버가 판을 다시 돌려 점수를 확인할 수는 없다(그런 확인에는 걸음 수로 도는 규칙 코드가 따로 있어야 한다)
+function setRun(r) {
+  if (!r || typeof r !== 'object') { runNext = null; return; }
+  const tk = typeof r.token === 'string' && r.token.length <= 4096 ? r.token : null, sd = Number.isFinite(r.seed) ? Math.floor(r.seed) : null;
+  runNext = tk == null && sd == null ? null : { token: tk, seed: sd };
+}
+const hostInfo = () => ({ version: 'v3', lang, lockLang: langLocked, links, muted: extMute, shareUrl, plays: save.plays, best: save.best });
+window.sikinGame = { pause: () => setPaused(true), resume: () => setPaused(false), mute: (m) => { extMute = !!m; applyGain(); }, lock: (l) => { locked = !!l; }, version: 'v3', init: applyInit, info: hostInfo, run: setRun };
+window.addEventListener('message', (e) => {
+  if (!EMBED || e.source !== window.parent || (HOST && e.origin !== HOST)) return;
+  const d = e.data;
+  if (!d || typeof d !== 'object' || d.source !== 'maro-guest' || d.v !== 1 || typeof d.type !== 'string') return;
+  const p = d.payload && typeof d.payload === 'object' ? d.payload : {};
+  if (d.type === 'init') applyInit(p);
+  else if (d.type === 'pause') setPaused(true);
+  else if (d.type === 'resume') setPaused(false);
+  else if (d.type === 'mute') { extMute = p.muted !== false; applyGain(); }
+  else if (d.type === 'lock') locked = p.locked !== false;
+  else if (d.type === 'run') setRun(p);
+});
+
+// 난이도: 시간이 갈수록 빨리, 자주, 버그가 많이. 이 세 식은 원본·v2와 같다(기록을 견줄 수 있게 그대로 뒀다)
+function level() { return 1 + Math.floor(tPlay / 12); }
+function fallTime() { return bossMode ? Math.max(1.15, 2.1 - tPlay * 0.02) : Math.max(0.9, 3.0 * Math.exp(-tPlay / 70)); }   // 화면 위에서 아래까지 걸리는 초
+function spawnGap() { return Math.max(0.26, 0.9 * Math.exp(-tPlay / 75)); }
+function bugChance() { return Math.min(0.5, 0.15 + tPlay * 0.005); }
+// v3: 커피를 받으면 4초 동안 느려지고, 몰아 시키기 6초 동안은 조금 빨라진다. 음악의 빠르기는 이 값을 따른다
+function fallTimeNow() { return fallTime() * (slowT > 0 ? 1.7 : 1) * (evIs('rush') ? 0.88 : 1); }
+let lastTaskX = 50;
+function spawn() {
+  // 한 번 나올 때마다 난수를 늘 일곱 개 뽑는다. 무엇이 나오든 쓰는 개수가 같아서, 오늘의 판에서는 n번째로 나오는 것의 주사위가 누구에게나 같다
+  // (그 주사위로 무엇이 나오느냐는 그 사람의 상태와 그 순간의 시각에 따라 달라진다)
+  const r = [rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd()];   // 0 빠르기, 1 버그인가, 2 자리, 3 글·흔들림, 4 지그재그·취소, 5 긴급·다음 때, 6 황금
+  const vy = HU / fallTime() * (0.9 + r[0] * 0.2);
+  // 바로 앞 지시에서 너무 멀면 못 받는다: 로봇이 갈 수 있는 거리 안에서 고른다. 지시가 아닌 것이 나와도 이 자리는 한 칸 나아간다
+  const reach = (210 * spawnGap() * 0.8 + 10) * (evIs('rush') ? 0.45 : evIs('rain') ? 0.7 : 1);
+  // v3: 갈 수 있는 범위 가운데 경기장 안쪽에서 고르게 고른다. 원본과 v2는 범위 밖을 벽으로 끌어다 붙여서, 재 보니 지시의 59~71%가 양쪽 벽에 붙어 떨어졌다
+  const lo = Math.max(13, lastTaskX - reach), hi = Math.min(87, lastTaskX + reach);
+  const tx = lo + r[2] * (hi - lo); lastTaskX = tx;
+  const text = TASKS[lang][Math.floor(r[3] * TASKS.ko.length)];
+  if (evIs('rush')) {  // 몰아 시키기: 지시만, 촘촘하게, 서로 가깝게
+    items.push({ type: 'task', rush: true, x: tx, y: -8, w: 24, h: 9, vy, text });
+  } else if (evIs('rain')) {  // 성과급: 황금 지시만. 놓쳐도 깎이지 않는다
+    items.push({ type: 'gold', rain: true, x: tx, y: -8, w: 18, h: 9, vy: vy * 1.2 });
+  } else if (tPlay > chargeAt && battery < 70) {
+    chargeAt = tPlay + 11 + r[5] * 6;
+    items.push({ type: 'charge', x: 10 + r[2] * 80, y: -8, w: 9, h: 12, vy: vy * 0.85 });
+  } else if (tPlay > coffeeAt && !ev) {
+    coffeeAt = tPlay + (20 + r[5] * 8) * (modIs('coffee') ? 0.5 : 1);
+    items.push({ type: 'coffee', x: 12 + r[2] * 76, y: -8, w: 10, h: 11, vy: vy * 0.9 });
+  } else if (tPlay > shieldAt && !shield) {
+    shieldAt = tPlay + 26 + r[5] * 10;
+    items.push({ type: 'shield', x: 12 + r[2] * 76, y: -8, w: 10, h: 11, vy: vy * 0.9 });
+  } else if (evIs('whim') && r[4] < 0.42) {  // 주인의 변덕: 취소된 지시. 받으면 손해, 흘려보내면 아무 일 없다
+    items.push({ type: 'cancel', x: 14 + r[2] * 72, y: -8, w: 24, h: 9, vy, text: T('cancel') });
+  } else if (r[1] < bugChance() * (evIs('fog') ? 0.5 : 1) * (modIs('hard') ? 1.3 : 1)) {
+    const b = { type: 'bug', x: 8 + r[2] * 84, y: -8, w: 10, h: 10, vy: vy * 1.1, ph: r[3] * 6 };
+    if (tPlay > 24 && r[4] < 0.4) { b.zig = 9 + r[5] * 7; b.x0 = Math.max(22, Math.min(78, b.x)); b.vy *= 0.9; }
+    items.push(b);
+  } else if (tPlay > (modIs('gold') ? 3 : 48) && r[6] < 0.07) {
+    items.push({ type: 'gold', x: tx, y: -8, w: 18, h: 9, vy: vy * 1.45 });
+  } else if (tPlay > 12 && r[5] < (modIs('urgent') ? 0.26 : 0.13)) {
+    items.push({ type: 'task', urgent: true, x: tx, y: -8, w: 20, h: 9, vy: vy * 1.3, text: T('urgent') });
+  } else items.push({ type: 'task', x: tx, y: -8, w: 24, h: 9, vy, text });
+}
+const GUIDE = ['task', 'urgent', 'bug', 'charge', 'coffee', 'shield', 'gold', 'cancel'], GUIDE_EV = ['rush', 'whim', 'fog', 'rain'];
+const guideCount = () => GUIDE.filter((k) => save.seen[k]).length + GUIDE_EV.filter((k) => save.seen['e_' + k]).length;
+function see(k) { if (!save.seen[k]) save.seen[k] = 1; }   // 저장은 판이 끝날 때 한다
+function startEvent() {
+  const pool = ['rush', 'whim'], pt = seeded ? evPlanT : tPlay;   // 오늘의 판(과 씨앗을 받은 판): 커피로 사건이 늦게 시작해도 종류는 예정 시각으로 고른다(누구에게나 같은 차례)
+  if (pt > 60) pool.push('fog');
+  if (pt > 84) pool.push('rain');
+  let type = 'rush';
+  const r1 = rndE(), r2 = rndE();
+  if (evCount > 0) { const c = pool.filter((t) => t !== evLast); type = c[Math.floor(r1 * c.length)]; }
+  const dur = type === 'rush' && modIs('rush') ? 9 : EV_DUR[type];
+  ev = { type, t: dur, dur, miss: 0 }; evLast = type; evCount++; see('e_' + type);
+  evAt = tPlay + dur + 14 + r2 * 6; evPlanT += dur + 14 + r2 * 6;
+  spawnT = Math.min(spawnT, 0.5);
+  if (type === 'rush') { say(T('rush'), T('rushSub'), GOLD, 2.2); beep(659, 0.08, 'square', 0.05); beep(659, 0.08, 'square', 0.05, 0, 0.12); beep(988, 0.2, 'square', 0.05, 0, 0.24); }
+  else if (type === 'whim') { say(T('whim'), T('whimSub'), INK, 2.6); beep(494, 0.12, 'square', 0.05); beep(370, 0.2, 'square', 0.05, 0, 0.13); }
+  else if (type === 'fog') { say(T('fog'), T('fogSub'), INK, 2.2); beep(330, 0.3, 'sine', 0.07, -80); }
+  else { say(T('rain'), T('rainSub'), GOLD, 2.2); for (let i = 0; i < 4; i++) beep(784 + i * 196, 0.1, 'triangle', 0.06, 0, i * 0.08); }
+}
+function endEvent() {
+  if (ev.type === 'rush' && ev.miss === 0) { score += 200; pops.push({ x: 50, y: HU * 0.42, t: -0.5, text: T('perfect'), color: GOLD }); award('rush'); beep(784, 0.1, 'triangle', 0.07); beep(1047, 0.1, 'triangle', 0.07, 0, 0.1); beep(1568, 0.2, 'triangle', 0.07, 0, 0.2); }
+  ev = null;
+}
+
+function startGame(isDaily) {
+  bossMode = false;
+  daily = !!isDaily; rs = dayKey() * 7919 | 0; rsE = dayKey() * 104729 + 97 | 0; evPlanT = 18; seeded = daily;
+  // 바깥이 맡긴 표와 씨앗은 보통 판 한 판에만 쓰고 버린다. 씨앗이 있으면 그 판의 난수(떨어지는 것, 사건, 근무 조건)가 씨앗으로 정해진다
+  runNow = !daily ? runNext : null; if (!daily) runNext = null;
+  if (runNow && runNow.seed != null) { seeded = true; rs = runNow.seed | 0; rsE = Math.imul(runNow.seed | 0, 31) + 97 | 0; }
+  const today = dayKey(), yest = dayKey(new Date(Date.now() - 86400000));
+  if (save.day !== today) { save.streak = save.day === yest ? (save.streak || 0) + 1 : 1; save.day = today; }
+  if (save.dailyDay !== today) { save.dailyDay = today; save.dailyBest = 0; }
+  state = 'play'; paused = false; hoverHold = false; panel = null; items = []; pops = []; parts = []; spawnT = 0.6; tPlay = 0;
+  score = 0; combo = 0; maxCombo = 0; battery = 100; caught = 0; newBest = false; newBadges = [];
+  shownLevel = 1; banner = null; lastTaskX = 50; lastHit = ''; stat = { bug: 0, miss: 0, charge: 0, coffee: 0 };
+  chargeAt = 12; coffeeAt = 24; shieldAt = 36; slowT = 0; shield = false; left = false; intro = {};
+  ev = null; evAt = 18; evCount = 0; evLast = ''; verdictNew = false;
+  const mr = seeded ? rnd() : Math.random();   // 오늘의 판에서는 날짜로 정해진다
+  mod = daily || save.plays >= 2 ? MODS[Math.floor(mr * MODS.length)] : null;   // save.plays 는 아래에서 1 오른다: 세 번째 판부터
+  if (modIs('coffee')) coffeeAt = 12;
+  if (modIs('shield')) shield = true;
+  player.x = 50; player.mood = 0; player.face = 0; targetX = null; steered = 0;
+  save.plays++; rankBefore = rankOf(save.xp); store();   // 판 수: 시작할 때 센다
+  beep(440, 0.08, 'square', 0.05); beep(660, 0.12, 'square', 0.05, 0, 0.09);
+  musicStart();
+  if (save.streak >= 3) award('days3');
+  nagMsg = null; nagAt = 0; hitStop = 0; lean = 0; prevPX = 50; lowBeepAt = 0;
+  if (mod) { save.seen['m_' + mod.id] = 1; say(T('modHead'), mod[lang][0] + ': ' + mod[lang][1], GOLD, 3.2); nagAt = 4; } else nag('start', true);
+  emit('start', { plays: save.plays, daily, mod: mod ? mod.id : null, ...(runNow ? { token: runNow.token, seed: runNow.seed } : {}) });
+}
+function startBoss() {
+  bossMode = true; daily = false; seeded = false; runNow = null; mod = null;
+  state = 'play'; paused = false; hoverHold = false; panel = null; items = []; pops = []; parts = []; spawnT = 1e9; tPlay = 0;
+  score = 0; combo = 0; maxCombo = 0; battery = 100; caught = 0; newBest = false; newBadges = [];
+  shownLevel = 1; banner = null; lastHit = ''; stat = { bug: 0, miss: 0, charge: 0, coffee: 0 };
+  slowT = 0; shield = false; left = false; ev = null; evAt = 1e9;
+  player.x = 50; player.mood = 0; player.face = 0; targetX = null; lean = 0; prevPX = 50; hitStop = 0;
+  bossPower = 2; bossCursor = 50; bossDrops = 0; bossWon = false; bossTime = 0;   // 두 칸만 갖고 시작한다(다섯 칸을 갖고 시작하면 처음에 쏟아붓는 것만으로 거의 이겼다)
+  save.plays++; save.bossPlays = (save.bossPlays || 0) + 1; store();   // 주인 모드도 한 판으로 센다
+  beep(330, 0.08, 'square', 0.05); beep(494, 0.12, 'square', 0.05, 0, 0.09);
+  musicStart();
+  nagMsg = null; nagAt = 3.5; say(T('bossHead'), T('bossSub'), RED, 3.6);
+  emit('start', { plays: save.plays, boss: true });
+}
+function bossDrop(x) {
+  if (state !== 'play' || !bossMode || paused) return;
+  if (bossPower < 1) { beep(160, 0.06, 'square', 0.04); return; }
+  bossPower -= 1; bossDrops++;
+  const urgent = bossDrops % 4 === 0;
+  x = Math.max(13, Math.min(87, x));
+  items.push({ type: 'task', urgent, x, y: -8, w: urgent ? 20 : 24, h: 9, vy: HU / fallTime() * (urgent ? 1.5 : 1), text: urgent ? T('urgent') : TASKS[lang][bossDrops % TASKS.ko.length] });
+  beep(urgent ? 880 : 660, 0.05, 'square', 0.04);
+}
+function updateBoss(dt) {
+  bossPower = Math.min(BOSS_MAXP, bossPower + BOSS_REGEN * dt);
+  const lk = keys['ArrowLeft'] || keys['KeyA'], rk = keys['ArrowRight'] || keys['KeyD'];
+  if (lk || rk) bossCursor += ((rk ? 1 : 0) - (lk ? 1 : 0)) * 130 * dt; else if (targetX != null) bossCursor = targetX;
+  bossCursor = Math.max(13, Math.min(87, bossCursor));
+  // 로봇: 닿을 수 있는 것 가운데 가장 먼저 닿는 것으로 간다. 닿을 수 있는 것이 없으면 가장 덜 모자란 것으로 간다
+  const py = HU - 24; let tgt = null, bestEta = 1e9, alt = null, altGap = 1e9;
+  for (const it of items) {
+    const eta = (py - 2 - (it.y + it.h / 2)) / it.vy; if (eta < -0.05) continue;
+    const need = Math.max(0, Math.abs(it.x - player.x) - ((it.w + player.w) / 2 - 3)), gap = need - BOT_SPEED * Math.max(0, eta);
+    if (gap <= 0.5) { if (eta < bestEta) { bestEta = eta; tgt = it; } } else if (gap < altGap) { altGap = gap; alt = it; }
+  }
+  const goal = tgt || alt;
+  if (goal) { const d = goal.x - player.x, step = BOT_SPEED * dt; player.x += Math.abs(d) <= step ? d : Math.sign(d) * step; }
+  player.x = Math.max(player.w / 2 + 2, Math.min(100 - player.w / 2 - 2, player.x));
+  if (dt > 0) lean += (Math.max(-1, Math.min(1, (player.x - prevPX) / dt / 260)) * 0.11 - lean) * Math.min(1, dt * 14);
+  prevPX = player.x;
+  if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+  for (const it of items) {
+    it.y += it.vy * dt;
+    const hitX = Math.abs(it.x - player.x) < (it.w + player.w) / 2 - 1, hitY = it.y + it.h / 2 > py - 2 && it.y - it.h / 2 < py + player.h - 4;
+    if (!it.dead && hitX && hitY) {   // 로봇이 받았다
+      it.dead = true; combo++; caught++; battery = Math.min(100, battery + 1);
+      burst(it.x, py - 2, 5, it.urgent ? INK : LIME, 70); player.face = 0.25; player.mood = 1; squash = 0.12;
+      beep(Math.min(1100, 440 + combo * 14), 0.07, 'square', 0.035);
+    }
+    if (!it.dead && it.y - it.h / 2 > HU - 7) {   // 로봇이 놓쳤다: 주인이 바라던 것
+      it.dead = true; spill(); combo = 0; const loss = it.urgent ? 16 : 12; battery -= loss; stat.miss++; missFlash = 0.3; shake = 0.2;
+      pops.push({ x: it.x, y: HU - 12, t: 0, text: '-' + loss + '%', color: RED }); player.face = 0.8; player.mood = -1;
+      beep(240, 0.12, 'triangle', 0.07, -90);
+      if (tPlay > nagAt) { const a = ROBOT_SAYS[lang].nag; nagMsg = { text: a[stat.miss % a.length], t: 2.4, who: T('bossRobot') }; nagAt = tPlay + 4; }
+    }
+  }
+  items = items.filter((it) => !it.dead);
+  moveBits(dt);
+  if (missFlash > 0) missFlash -= dt;
+  if (shake > 0) shake -= dt;
+  if (flash > 0) flash -= dt;
+  if (player.face > 0) player.face -= dt; else player.mood = 0;
+  battery = Math.max(0, battery);
+  if (battery <= 0) bossEnd(true); else if (tPlay >= BOSS_LIMIT) bossEnd(false);
+}
+function bossEnd(won) {
+  state = 'over'; paused = false; hoverHold = false; overT = 0; bossWon = won; bossTime = Math.round(tPlay * 10) / 10; musicStop(); toastMsg = null; banner = null; nagMsg = null;
+  player.mood = won ? -1 : 1; player.face = 99;
+  if (won) { burst(player.x, HU - 30, 30, RED, 140); beep(392, 0.15, 'square', 0.07); beep(523, 0.15, 'square', 0.07, 0, 0.15); beep(784, 0.4, 'square', 0.07, 0, 0.3); if (!save.bossBest || bossTime < save.bossBest) { save.bossBest = bossTime; newBest = true; } }
+  else { beep(330, 0.2, 'triangle', 0.07); beep(262, 0.4, 'triangle', 0.07, 0, 0.2); }
+  store();
+  emit('gameover', { boss: true, won, seconds: bossTime, plays: save.plays });
+}
+function gameOver(why) {
+  state = 'over'; paused = false; hoverHold = false; overT = 0; overWhy = why; musicStop(); toastMsg = null; banner = null;
+  beep(392, 0.18, 'square', 0.07, 0, 0.15); beep(311, 0.18, 'square', 0.07, 0, 0.35); beep(196, 0.5, 'sawtooth', 0.07, -80, 0.55);
+  if (score > save.best) { save.best = score; newBest = true; }
+  if (daily && score > save.dailyBest) save.dailyBest = score;
+  save.xp += score; save.tasks += caught; ev = null;
+  verdict = verdictOf(score); verdictNew = !save.heard[verdict]; save.heard[verdict] = 1;
+  if (verdict >= 6) award('notgojak');
+  award('first');
+  if (save.plays >= 10) award('plays10');
+  if (save.tasks >= 500) award('total500');
+  store();
+  emit('gameover', { score, seconds: Math.floor(tPlay), plays: save.plays, newBest, verdict, ms: Math.round(tPlay * 1000), daily, mod: mod ? mod.id : null, ...(runNow ? { token: runNow.token, seed: runNow.seed } : {}) });
+}
+function press() {
+  if (locked) return;
+  if (panel) { panel = null; return; }
+  if (paused) { setPaused(false); return; }
+  if (state === 'play' && bossMode) { bossDrop(bossCursor); return; }
+  if (state === 'title') startGame(false);
+  else if (state === 'over' && overT > 0.7) { if (bossMode) startBoss(); else startGame(daily); }
+}
+
+function moveBits(dt) {  // 조각과 떠오르는 글자. 게임 오버 뒤에도 움직인다
+  for (const p of parts) { p.t += dt; p.vy += 260 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.card) p.rot += p.vr * dt; }
+  parts = parts.filter((p) => p.t < 1.1 && p.y < HU + 10);
+  for (const p of pops) { p.t += dt; p.y -= 14 * dt; }
+  pops = pops.filter((p) => p.t < 0.8);
+}
+function say(a, b, color, sec) { banner = { t: sec || 1.8, a, b, color: color || INK }; }
+
+function update(dt) {
+  if (toastMsg) { toastMsg.t -= dt; if (toastMsg.t <= 0) toastMsg = null; }
+  if (state === 'over') { overT += dt; if (shake > 0) shake -= dt; if (flash > 0) flash -= dt; moveBits(dt); return; }
+  if (state !== 'play') { tPlay += dt; return; }
+  if (paused || hoverHold) return;
+  if (hitStop > 0) { hitStop -= dt; return; }   // 버그에 맞으면 아주 잠깐 멈춘다
+  tPlay += dt;
+  if (nagMsg) { nagMsg.t -= dt; if (nagMsg.t <= 0) nagMsg = null; }
+  if (squash > 0) squash -= dt;
+  if (bossMode) { updateBoss(dt); return; }
+  if (battery <= 25 && tPlay > lowBeepAt) { lowBeepAt = tPlay + 0.9; beep(988, 0.05, 'square', 0.025); nag('low'); }
+  // 이동
+  const lk = keys['ArrowLeft'] || keys['KeyA'], rk = keys['ArrowRight'] || keys['KeyD'];
+  if (lk || rk) player.x += ((rk ? 1 : 0) - (lk ? 1 : 0)) * 210 * dt;
+  else if (targetX != null) {
+    const d = targetX - player.x, step = 300 * dt;
+    player.x += Math.abs(d) <= step ? d : Math.sign(d) * step;
+  }
+  player.x = Math.max(player.w / 2 + 2, Math.min(100 - player.w / 2 - 2, player.x));
+  if (dt > 0) lean += (Math.max(-1, Math.min(1, (player.x - prevPX) / dt / 260)) * 0.11 - lean) * Math.min(1, dt * 14);
+  prevPX = player.x;
+  // 사건
+  if (slowT > 0) slowT -= dt;
+  if (ev) { ev.t -= dt; if (ev.t <= 0) endEvent(); }
+  else if (tPlay > evAt && slowT <= 0) startEvent();
+  if (!left && tPlay >= 120) { left = true; score += 1000; flash = 0.2; say(T('leave'), T('leaveSub'), LIME, 3); award('leave'); burst(player.x, HU - 30, 40, LIME, 160); beep(523, 0.12, 'triangle', 0.08); beep(659, 0.12, 'triangle', 0.08, 0, 0.12); beep(784, 0.12, 'triangle', 0.08, 0, 0.24); beep(1047, 0.4, 'triangle', 0.08, 0, 0.36); }
+  if (tPlay >= 60) award('surv60');
+  if (tPlay >= 45 && stat.bug === 0) award('nobug');
+  // 낙하물. 커피 타임에는 떨어지는 것과 나오는 간격이 함께 느려진다
+  const k = slowT > 0 ? 1 / 1.7 : 1, kr = evIs('rush') ? 1 / 0.88 : 1;
+  spawnT -= dt * k;
+  if (spawnT <= 0) { spawn(); const ni = items[items.length - 1]; if (ni) see(ni.urgent ? 'urgent' : ni.type); spawnT = spawnGap() * (evIs('rush') ? 0.6 : evIs('rain') ? 0.75 : 1); }
+  if (level() !== shownLevel) {
+    shownLevel = level(); beep(523, 0.1, 'square', 0.05); beep(784, 0.16, 'square', 0.05, 0, 0.1);
+    const lv = shownLevel, sub = lv === 3 ? T('coffeeIntro') : lv === 4 ? T('shieldIntro') : lv === 5 ? T('goldIntro') : T('faster');
+    if (!(left && lv === 11)) say(T(left ? 'weekend' : 'level', String(left ? lv - 10 : lv)), sub, INK, lv >= 3 && lv <= 5 ? 2.4 : 1.6);
+  }
+  if (banner) { banner.t -= dt; if (banner.t <= 0) banner = null; }
+  const py = HU - 24;
+  for (const it of items) {
+    it.y += it.vy * dt * k * kr;
+    if (it.zig) it.x = it.x0 + Math.sin(it.ph + it.y / HU * 9) * it.zig;
+    // 쟁반(로봇 위쪽)에 닿았는지
+    const hitX = Math.abs(it.x - player.x) < (it.w + player.w) / 2 - 1 + (modIs('tray') && it.type !== 'bug' && it.type !== 'cancel' ? 5 : 0);
+    const hitY = it.y + it.h / 2 > py - 2 && it.y - it.h / 2 < py + player.h - 4;
+    if (!it.dead && hitX && hitY) {
+      it.dead = true;
+      if (it.type === 'task' || it.type === 'gold') {
+        combo++; caught++; if (combo > maxCombo) maxCombo = combo;
+        const mult = Math.min(maxMult(), 1 + Math.floor(combo / 5));
+        const gold = it.type === 'gold';
+        const base = Math.round((gold ? (it.rain ? 40 : 100) : it.urgent ? 30 : 10) * (it.rush ? 2 : 1) * (modIs('hard') ? 1.5 : 1));
+        score += base * mult;
+        burst(it.x, py - 2, gold ? 18 : it.urgent ? 12 : 5, gold ? GOLD : it.urgent ? INK : LIME, gold ? 110 : 70);
+        battery = Math.min(100, battery + 1);
+        pops.push({ x: it.x, y: py - 8 - Math.min(combo, 10) * 2.6, t: 0, text: '+' + base * mult, color: gold || it.rush ? GOLD : it.urgent ? INK : LIME });
+        player.face = 0.25; player.mood = 1; squash = 0.12;
+        beep(Math.min(1320, 520 + combo * 22), 0.09, 'square', 0.05);
+        if (gold) { award('gold'); beep(1568, 0.18, 'triangle', 0.06, 0, 0.06); nag('gold'); }
+        if (combo % 10 === 0) nag('combo', true);
+        if (combo === 20) award('combo20');
+        if (combo === 60) award('combo60');
+        if (combo % 10 === 0) pops.push({ x: 50, y: HU * 0.36, t: -0.4, text: T('combo', String(combo)) + '!', color: LIME });
+      } else if (it.type === 'charge') {
+        if (battery <= 15) award('lowbat');
+        battery = Math.min(100, battery + 25); stat.charge++;
+        pops.push({ x: it.x, y: py - 6, t: 0, text: T('charge'), color: INK });
+        player.face = 0.4; player.mood = 1;
+        beep(660, 0.08, 'triangle', 0.08); beep(880, 0.08, 'triangle', 0.08, 0, 0.08); beep(1175, 0.14, 'triangle', 0.08, 0, 0.16);
+      } else if (it.type === 'cancel') {  // 취소된 일을 받았다: 헛수고
+        spill(); combo = 0; battery -= 8; lastHit = 'miss'; missFlash = 0.3;
+        pops.push({ x: it.x, y: py - 6, t: 0, text: T('wasted'), color: DIM });
+        player.face = 0.5; player.mood = -1; beep(200, 0.16, 'triangle', 0.07, -60);
+      } else if (it.type === 'coffee') {
+        slowT = 4; stat.coffee++; if (stat.coffee >= 3) award('coffee3');
+        pops.push({ x: it.x, y: py - 6, t: 0, text: T('coffee'), color: AMBER });
+        burst(it.x, py - 2, 10, AMBER, 60); player.face = 0.5; player.mood = 1; nag('coffee');
+        beep(880, 0.1, 'sine', 0.08, -300); beep(587, 0.22, 'sine', 0.08, -150, 0.1);
+      } else if (it.type === 'shield') {
+        shield = true; burst(it.x, py - 2, 10, CYAN, 60); player.face = 0.4; player.mood = 1;
+        beep(523, 0.07, 'triangle', 0.08); beep(1047, 0.18, 'triangle', 0.08, 0, 0.07);
+      } else if (shield) {   // 버그를 백신이 막았다
+        shield = false; burst(it.x, it.y, 14, CYAN, 100); award('shield'); nag('block');
+        pops.push({ x: it.x, y: py - 6, t: 0, text: T('blocked'), color: CYAN });
+        beep(330, 0.08, 'triangle', 0.08); beep(660, 0.16, 'triangle', 0.08, 0, 0.06);
+      } else {
+        spill(); burst(it.x, it.y, 10, RED, 90);
+        combo = 0; battery -= 34; shake = 0.35; flash = 0.25; lastHit = 'bug'; stat.bug++;
+        pops.push({ x: it.x, y: py - 6, t: 0, text: T('bug'), color: RED });
+        player.face = 0.7; player.mood = -1; hitStop = 0.07; nag('bug');
+        try { if (touchUser && navigator.vibrate) navigator.vibrate(40); } catch (e) {}
+        beep(170, 0.3, 'sawtooth', 0.1, -110);
+      }
+    }
+    // 지시를 놓침(황금 지시는 놓쳐도 깎이지 않는다)
+    if (!it.dead && it.type === 'task' && it.y - it.h / 2 > HU - 7) {
+      spill();
+      it.dead = true; combo = 0; battery -= 12; lastHit = 'miss'; stat.miss++; missFlash = 0.3; if (it.rush && ev) ev.miss++;
+      pops.push({ x: it.x, y: HU - 12, t: 0, text: T('miss'), color: DIM });
+      beep(240, 0.12, 'triangle', 0.06, -90); nag('miss');
+    }
+    // 아슬아슬: 버그가 로봇 바로 옆을 스쳐 바닥까지 가면 조금 준다(위험하게 붙어서 받는 것이 이득이 되게)
+    if (!it.dead && it.type === 'bug' && !it.near && it.y - it.h / 2 >= py + player.h - 4) {   // 맞을 수 있는 높이를 다 지난 뒤에만 준다
+      it.near = true;
+      const gap = Math.abs(it.x - player.x) - (it.w + player.w) / 2 + 1;
+      if (gap >= 0 && gap < 5) { const b = 5 * Math.min(maxMult(), 1 + Math.floor(combo / 5)); score += b; stat.near = (stat.near || 0) + 1; pops.push({ x: it.x, y: py - 4, t: 0, text: T('near', b), color: CYAN }); beep(1245, 0.05, 'sine', 0.05); nag('near'); }
+    }
+  }
+  items = items.filter((it) => !it.dead && it.y < HU + 12);
+  moveBits(dt);
+  if (missFlash > 0) missFlash -= dt;
+  if (shake > 0) shake -= dt;
+  if (flash > 0) flash -= dt;
+  if (player.face > 0) player.face -= dt; else player.mood = 0;
+  if (score >= 3000) award('s3000');
+  if (score >= 8000) award('s8000');
+  battery = Math.max(0, battery);
+  if (battery <= 0) gameOver(lastHit === 'bug' ? T('whyBug') : T('whyMiss'));
+}
+
+function rr(x, y, w, h, r) {
+  g.beginPath();
+  if (w < 0) w = 0;
+  r = Math.min(r, w / 2, h / 2);
+  if (g.roundRect) { g.roundRect(x, y, w, h, r); return; }
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function fit(text, x, y, maxW, size, weight) {  // 칸을 넘는 글은 줄여서 쓴다(영어가 한국어보다 길다)
+  g.font = `${weight || 800} ${size}px ${FONT}`;
+  const w = g.measureText(text).width;
+  if (w > maxW && w > 0) g.font = `${weight || 800} ${size * maxW / w}px ${FONT}`;
+  g.fillText(text, x, y);
+}
+function center(text, y, size, color, weight) {
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+  fit(text, 50, y, 94, size, weight);
+}
+
+function drawRobot(px, py, rank, small) {
+  const x = px == null ? player.x : px, w = player.w, h = player.h;
+  const y = (py == null ? HU - 24 : py) + (!small && squash > 0 ? squash * 8 : 0);
+  const tilt = !small && state === 'play' ? lean : 0;
+  if (tilt) { g.save(); g.translate(x, y + h); g.rotate(tilt); g.translate(-x, -(y + h)); }
+  const rk = rank == null ? rankOf(save.xp) : rank;
+  // 쟁반(차장부터 금색)
+  const tw = !small && state !== 'title' && modIs('tray') ? 5 : 0;
+  g.fillStyle = rk >= 5 ? GOLD : LIME; rr(x - w / 2 - 2 - tw, y - 2.2, w + 4 + tw * 2, 2.2, 1); g.fill();
+  // 주임부터 안테나
+  if (rk >= 2) { g.strokeStyle = '#D9D9E3'; g.lineWidth = 0.6; g.beginPath(); g.moveTo(x + w / 2 - 1, y + 2); g.lineTo(x + w / 2 + 2.4, y - 5); g.stroke(); g.fillStyle = rk >= 6 ? GOLD : RED; g.beginPath(); g.arc(x + w / 2 + 2.4, y - 5.4, 1, 0, 7); g.fill(); }
+  // 몸(임원은 금색)
+  g.fillStyle = rk >= 7 ? '#E8C860' : '#D9D9E3'; rr(x - w / 2 + 1.5, y + 1, w - 3, h - 3, 3); g.fill();
+  // 얼굴 화면
+  g.fillStyle = '#15151C'; rr(x - w / 2 + 3.5, y + 3, w - 7, 7.5, 1.5); g.fill();
+  const mood = small ? 0 : player.mood;
+  if (mood === -1) {
+    g.strokeStyle = RED; g.lineWidth = 0.7;
+    for (const ex of [-2.6, 2.6]) { g.beginPath(); g.moveTo(x + ex - 1.2, y + 5.4); g.lineTo(x + ex + 1.2, y + 8); g.moveTo(x + ex + 1.2, y + 5.4); g.lineTo(x + ex - 1.2, y + 8); g.stroke(); }
+  } else if (mood === 1) {
+    g.strokeStyle = LIME; g.lineWidth = 0.8;
+    for (const ex of [-2.6, 2.6]) { g.beginPath(); g.arc(x + ex, y + 7.4, 1.2, Math.PI, 0); g.stroke(); }
+  } else {
+    g.fillStyle = LIME;
+    const blink = !small && (tPlay % 3.4) < 0.12 ? 0.5 : 2.6;   // 가끔 눈을 깜빡인다
+    g.fillRect(x - 3.6, y + 5.4 + (2.6 - blink) / 2, 2, blink); g.fillRect(x + 1.6, y + 5.4 + (2.6 - blink) / 2, 2, blink);
+  }
+  // 과장부터 안경
+  if (rk >= 4) { g.strokeStyle = INK; g.lineWidth = 0.45; g.strokeRect(x - 4.4, y + 4.6, 3.6, 4); g.strokeRect(x + 0.8, y + 4.6, 3.6, 4); g.beginPath(); g.moveTo(x - 0.8, y + 6.4); g.lineTo(x + 0.8, y + 6.4); g.stroke(); }
+  // 사원부터 사원증, 대리부터 넥타이
+  if (rk >= 3) { g.fillStyle = rk >= 6 ? GOLD : RED; g.beginPath(); g.moveTo(x - 1, y + 10.6); g.lineTo(x + 1, y + 10.6); g.lineTo(x + 1.4, y + 13.4); g.lineTo(x, y + 14.6); g.lineTo(x - 1.4, y + 13.4); g.closePath(); g.fill(); }
+  else if (rk >= 1) { g.fillStyle = CYAN; g.fillRect(x - 1.6, y + 11, 3.2, 2.4); g.fillStyle = '#15151C'; g.fillRect(x - 1, y + 11.5, 2, 0.6); }
+  // 바퀴
+  g.fillStyle = '#6B6B7A';
+  g.beginPath(); g.arc(x - 4.5, y + h - 1.5, 2.2, 0, 7); g.arc(x + 4.5, y + h - 1.5, 2.2, 0, 7); g.fill();
+  // 백신: 둘레에 막
+  if (tilt) g.restore();
+  if (shield && !small && state === 'play') { g.strokeStyle = CYAN; g.lineWidth = 0.7; g.globalAlpha = 0.65 + 0.3 * Math.sin(tPlay * 6); g.beginPath(); g.ellipse(x, y + h / 2 - 1, w / 2 + 4, h / 2 + 4.5, 0, 0, 7); g.stroke(); g.globalAlpha = 1; }
+}
+
+function drawItem(it) {
+  if (it.type === 'task') {
+    g.fillStyle = it.urgent ? INK : LIME; rr(it.x - it.w / 2, it.y - it.h / 2, it.w, it.h, 2); g.fill();
+    if (it.urgent) { g.strokeStyle = RED; g.lineWidth = 0.9; g.stroke(); }
+    if (it.rush) { g.strokeStyle = GOLD; g.lineWidth = 0.8; g.stroke(); }
+    g.fillStyle = it.urgent ? RED : '#0B0B0F'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    fit(it.text, it.x, it.y + 0.3, it.w - 2.4, 4.2, 700);
+  } else if (it.type === 'cancel') {
+    g.fillStyle = '#3A3A46'; rr(it.x - it.w / 2, it.y - it.h / 2, it.w, it.h, 2); g.fill();
+    g.strokeStyle = DIM; g.lineWidth = 0.5; g.setLineDash([1.4, 1]); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#9A9AA8'; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(it.text, it.x, it.y + 0.3, it.w - 2.4, 3.9, 700);
+    g.strokeStyle = RED; g.lineWidth = 0.7; g.beginPath(); g.moveTo(it.x - it.w / 2 + 2, it.y + 0.2); g.lineTo(it.x + it.w / 2 - 2, it.y + 0.2); g.stroke();
+  } else if (it.type === 'gold') {
+    g.fillStyle = GOLD; rr(it.x - it.w / 2, it.y - it.h / 2, it.w, it.h, 2); g.fill();
+    g.strokeStyle = INK; g.lineWidth = 0.6; g.stroke();
+    g.fillStyle = '#0B0B0F'; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(T('bonus'), it.x, it.y + 0.3, it.w - 2.4, 4.2, 800);
+    g.fillStyle = INK; const a = (it.y * 0.2) % 6.28; g.fillRect(it.x + Math.cos(a) * 11 - 0.6, it.y + Math.sin(a) * 6 - 0.6, 1.2, 1.2); g.fillRect(it.x - Math.cos(a) * 11 - 0.6, it.y - Math.sin(a) * 6 - 0.6, 1.2, 1.2);
+  } else if (it.type === 'charge') {
+    g.fillStyle = INK; rr(it.x - 1.6, it.y - 7, 3.2, 1.6, 0.5); g.fill();
+    g.strokeStyle = INK; g.lineWidth = 0.9; rr(it.x - 4, it.y - 5.4, 8, 11, 1.4); g.stroke();
+    g.fillStyle = LIME; g.beginPath();
+    g.moveTo(it.x + 1, it.y - 3.8); g.lineTo(it.x - 2.2, it.y + 0.8); g.lineTo(it.x - 0.2, it.y + 0.8);
+    g.lineTo(it.x - 1, it.y + 4.2); g.lineTo(it.x + 2.2, it.y - 0.6); g.lineTo(it.x + 0.2, it.y - 0.6); g.closePath(); g.fill();
+  } else if (it.type === 'coffee') {  // 컵과 김
+    g.strokeStyle = AMBER; g.lineWidth = 0.7; g.beginPath(); g.arc(it.x + 4.2, it.y + 1, 2.2, -1.3, 1.3); g.stroke();
+    g.fillStyle = INK; rr(it.x - 4.4, it.y - 2.6, 8.4, 7.8, 1.6); g.fill();
+    g.fillStyle = '#7A4A1E'; g.fillRect(it.x - 3.4, it.y - 1.8, 6.4, 1.6);
+    g.strokeStyle = INK; g.lineWidth = 0.5; g.globalAlpha = 0.7;
+    for (const dx of [-1.8, 0.6]) { g.beginPath(); g.moveTo(it.x + dx, it.y - 3.6); g.quadraticCurveTo(it.x + dx + 1.4, it.y - 5, it.x + dx, it.y - 6.2); g.stroke(); }
+    g.globalAlpha = 1;
+  } else if (it.type === 'shield') {  // 방패에 십자
+    g.fillStyle = CYAN; g.beginPath(); g.moveTo(it.x, it.y - 5.6); g.lineTo(it.x + 4.8, it.y - 3.6); g.lineTo(it.x + 4.4, it.y + 1.6); g.lineTo(it.x, it.y + 5.6); g.lineTo(it.x - 4.4, it.y + 1.6); g.lineTo(it.x - 4.8, it.y - 3.6); g.closePath(); g.fill();
+    g.fillStyle = '#0B0B0F'; g.fillRect(it.x - 0.8, it.y - 3, 1.6, 5.6); g.fillRect(it.x - 2.8, it.y - 1, 5.6, 1.6);
+  } else {
+    const r = it.w / 2;
+    g.strokeStyle = RED; g.lineWidth = 0.8;
+    for (let i = -1; i <= 1; i++) {
+      g.beginPath(); g.moveTo(it.x - r * 0.6, it.y + i * 2.2); g.lineTo(it.x - r * 1.35, it.y + i * 3.2);
+      g.moveTo(it.x + r * 0.6, it.y + i * 2.2); g.lineTo(it.x + r * 1.35, it.y + i * 3.2); g.stroke();
+    }
+    g.fillStyle = RED; g.beginPath(); g.ellipse(it.x, it.y, r * 0.8, r, 0, 0, 7); g.fill();
+    g.fillStyle = '#0B0B0F'; g.fillRect(it.x - 2.2, it.y - 1.8, 1.5, 1.5); g.fillRect(it.x + 0.7, it.y - 1.8, 1.5, 1.5);
+  }
+}
+
+function keycap(label, x, y) {  // 자판 단추 그림
+  g.strokeStyle = INK; g.lineWidth = 0.5; g.fillStyle = '#1A1A22';
+  rr(x - 4, y - 4, 8, 8, 1.4); g.fill(); g.stroke();
+  g.fillStyle = INK; g.font = `800 4.6px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(label, x, y + 0.3);
+}
+// 주인의 잔소리와 알림 글(새 도장 등). 판 도중에는 떨어지는 것보다 먼저(뒤에) 그린다. 위쪽을 지나는 카드를 가리지 않게
+function drawTalk() {
+  // 가운데 알림(야근 N시간째, 사건 이름 등)도 떨어지는 것 뒤에 그린다. v2까지는 떨어지는 것 위에 그려서 1.6초씩 카드와 버그를 가렸다
+  if (banner && state === 'play') {
+    g.globalAlpha = Math.min(1, banner.t * 2);
+    center(banner.a, HU * 0.36, 8, banner.color);
+    if (banner.b) center(banner.b, HU * 0.36 + 8, 3.8, banner.color === INK ? RED : INK, 700);
+    g.globalAlpha = 1;
+  }
+  if (nagMsg && state === 'play' && !toastMsg) {
+    g.globalAlpha = Math.min(1, nagMsg.t * 3, (2.4 - nagMsg.t) * 6);
+    g.font = `700 3.6px ${FONT}`; const tw = Math.min(70, g.measureText(nagMsg.text).width + 4), bx0 = 50 - (tw + 13) / 2;
+    g.fillStyle = 'rgba(23,23,31,0.9)'; g.strokeStyle = '#3A3A46'; g.lineWidth = 0.4; rr(bx0, 25.5, tw + 13, 7, 2.4); g.fill(); g.stroke();
+    g.fillStyle = GOLD; rr(bx0 + 1, 26.5, 10.5, 5, 2); g.fill();
+    g.fillStyle = '#0B0B0F'; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(nagMsg.who || T('boss'), bx0 + 6.25, 29.2, 9, 2.9, 800);
+    g.fillStyle = INK; g.textAlign = 'left'; fit(nagMsg.text, bx0 + 13, 29.2, tw - 1, 3.6, 700);
+    g.globalAlpha = 1;
+  }
+  if (toastMsg) {
+    g.globalAlpha = Math.min(1, toastMsg.t * 2);
+    g.font = `700 3.8px ${FONT}`; const w = Math.min(92, g.measureText(toastMsg.text).width + 8);
+    g.fillStyle = 'rgba(11,11,15,0.92)'; g.strokeStyle = GOLD; g.lineWidth = 0.4; const ty = state === 'play' ? 25 : HU - 20; rr(50 - w / 2, ty, w, 8, 2); g.fill(); g.stroke();
+    g.fillStyle = GOLD; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(toastMsg.text, 50, ty + 4.2, w - 4, 3.8, 700);
+    g.globalAlpha = 1;
+  }
+}
+// 시작 안내. v2에서는 떨어지는 것 위에 6초 동안 덮여 버그를 가렸다. v3: 떨어지는 것보다 먼저(뒤에) 그리고, 처음 세 판에만,
+// 무엇이든 화면 절반 아래로 내려오면 사라진다. 키를 쓰거나 마우스·손가락으로 로봇을 움직여도 사라진다
+function drawHint() {
+  if (state !== 'play' || bossMode || save.plays > 3 || tPlay > 5 || usedKeys || steered > 12) return;   // 주인 모드에는 따로 안내가 있다
+  let low = 0; for (const it of items) if (it.y > low) low = it.y;
+  const a = Math.min(1, (5 - tPlay) * 1.5, Math.max(0, (HU * 0.5 - low) / 12));
+  if (a <= 0) return;
+  g.globalAlpha = a * 0.75;
+  if (touchUser) center(T('hintTouch'), HU - 34, 4, INK, 700);
+  else {
+    keycap('←', 30, HU - 40); keycap('→', 41, HU - 40);
+    g.fillStyle = DIM; g.textAlign = 'center'; fit(T('or'), 51.5, HU - 40, 9, 3.6, 600);
+    keycap('A', 62, HU - 40); keycap('D', 73, HU - 40);
+    center(T('hintKeys'), HU - 32, 3.4, INK, 600);
+  }
+  g.globalAlpha = 1;
+}
+
+function drawHud() {
+  g.globalAlpha = 1;
+  const hg = g.createLinearGradient(0, 0, 0, 26);
+  hg.addColorStop(0, 'rgba(11,11,15,1)'); hg.addColorStop(0.62, 'rgba(11,11,15,0.92)'); hg.addColorStop(1, 'rgba(11,11,15,0)');
+  g.fillStyle = hg; g.fillRect(0, 0, 100, 26);
+  g.textBaseline = 'middle';
+  // 점수
+  g.fillStyle = INK; g.font = `800 9px ${FONT}`; g.textAlign = 'left';
+  g.fillText(bossMode ? String(Math.max(0, Math.ceil(BOSS_LIMIT - (state === 'play' ? tPlay : bossTime)))) : fmt(score), 5, 11);
+  g.fillStyle = DIM; g.font = `600 3.4px ${FONT}`;
+  g.fillText(T(bossMode ? 'bossTime' : 'score'), 5, 4.5);
+  // 배터리
+  const bw = 32, bx = 100 - 5 - bw, by = 7.5, bh = 6;
+  g.fillStyle = DIM; g.textAlign = 'right'; g.fillText(T(bossMode ? 'bossRobot' : 'battery') + ' ' + Math.ceil(battery) + '%', 95, 4.5);
+  g.strokeStyle = INK; g.lineWidth = 0.6; rr(bx, by, bw, bh, 1.2); g.stroke();
+  g.fillStyle = battery > 35 ? LIME : RED; rr(bx + 1, by + 1, Math.max(0, (bw - 2) * battery / 100), bh - 2, 0.6); g.fill();
+  // 단계
+  g.fillStyle = DIM; g.textAlign = 'center';
+  fit(bossMode ? T('bossHead') : (daily ? T('dailyHud') + ' · ' : '') + T(left ? 'weekend' : 'level', String(left ? level() - 10 : level())), 50, 4.5, 34, 3.4, 600);
+  // 커피·몰아 시키기의 남은 시간
+  if (state !== 'play') { /* 게임 오버 화면에서는 콤보 줄을 그리지 않는다 */ }
+  else if (bossMode) {   // 지시력: 다섯 칸. 차는 중인 칸은 흐리게
+    g.fillStyle = bossPower < 1 ? RED : GOLD; g.textAlign = 'right'; fit(T(bossPower < 1 ? 'bossEmpty' : 'bossPower'), 44, 20, 34, 3.4, 800);
+    for (let i = 0; i < BOSS_MAXP; i++) { const f = Math.max(0, Math.min(1, bossPower - i)); g.globalAlpha = 0.25 + 0.75 * (f >= 1 ? 1 : f * 0.5); g.fillStyle = f >= 1 ? GOLD : DIM; rr(46.5 + i * 5.2, 18.2, 4.2, 3.6, 1); g.fill(); }
+    g.globalAlpha = 1;
+  }
+  else if (slowT > 0 || ev) {
+    const c = slowT > 0 ? AMBER : ev.type === 'rush' || ev.type === 'rain' ? GOLD : INK, f = slowT > 0 ? slowT / 4 : ev.t / (ev.dur || EV_DUR[ev.type]);
+    g.fillStyle = c; g.fillRect(50 - 20 * f, 17.2, 40 * f, 0.9);
+    g.textAlign = 'center'; fit(T(slowT > 0 ? 'coffee' : ev.type) + (combo >= 2 ? ' · ' + T('combo', String(combo)) : ''), 50, 21, 70, 3.4, 800);
+  } else if (combo >= 2) {  // 콤보
+    const mult = Math.min(maxMult(), 1 + Math.floor(combo / 5));
+    g.fillStyle = LIME; g.font = `800 4.4px ${FONT}`; g.textAlign = 'center';
+    g.fillText(T('combo', String(combo)) + (mult > 1 ? '  ×' + mult : ''), 50, 20);
+  }
+  if (state === 'play' && battery <= 25) {   // 배터리 경고: 가장자리가 붉게 깜빡인다
+    const a = 0.10 + 0.08 * Math.sin(tPlay * 7), vg = g.createLinearGradient(0, HU - 40, 0, HU);
+    vg.addColorStop(0, 'rgba(255,77,94,0)'); vg.addColorStop(1, `rgba(255,77,94,${a * 2})`);
+    g.fillStyle = vg; g.fillRect(0, HU - 40, 100, 40);
+    g.fillStyle = RED; g.textAlign = 'right'; g.globalAlpha = 0.6 + 0.4 * Math.sin(tPlay * 7); fit(T('lowbat'), 95, 16.5, 30, 3, 800); g.globalAlpha = 1;
+  }
+}
+
+const deco = [];
+for (let i = 0; i < 7; i++) deco.push({ x: 10 + Math.random() * 80, y: Math.random(), s: 0.05 + Math.random() * 0.05, k: i % 4 });
+function drawDeco() {  // 타이틀 화면 뒤로 카드와 버그가 천천히 떨어진다(꾸밈)
+  g.globalAlpha = 0.09;
+  for (const d of deco) {
+    d.y += d.s * lastDt; if (d.y > 1.1) { d.y = -0.1; d.x = 10 + Math.random() * 80; }
+    drawItem(d.k === 3 ? { type: 'bug', x: d.x, y: d.y * HU, w: 10, h: 10 } : { type: 'task', x: d.x, y: d.y * HU, w: 24, h: 9, text: TASKS[lang][(d.k * 3 + Math.floor(d.x)) % 10] });
+  }
+  g.globalAlpha = 1;
+}
+function drawTitle() {
+  const m = HU * 0.5;
+  drawDeco();
+  center(T('credit'), m - 55, 3.4, DIM, 600);
+  center(T('title'), m - 44, 13, LIME);
+  center(T('goal'), m - 34, 3.5, INK, 700);
+  // 설명 카드
+  g.fillStyle = LIME; rr(14, m - 29, 24, 9, 2); g.fill();
+  g.fillStyle = '#0B0B0F'; g.textAlign = 'center'; fit(T('task'), 26, m - 24.2, 21, 4.2, 700);
+  g.fillStyle = INK; g.textAlign = 'left'; fit(T('catchIt'), 42, m - 24.2, 50, 4.4, 600);
+  drawItem({ type: 'bug', x: 26, y: m - 13, w: 10, h: 10 });
+  g.fillStyle = INK; g.textAlign = 'left'; fit(T('avoid'), 42, m - 13, 50, 4.4, 600);
+  center(T('rule1'), m - 2, 3.8, DIM, 600);
+  center(T('rule2'), m + 3, 3.8, DIM, 600);
+  // 조작 안내
+  if (COARSE) center(T('hintTouch'), m + 15, 4.8, INK, 700);
+  else {
+    keycap('←', 22, m + 12.5); keycap('→', 32, m + 12.5);
+    g.fillStyle = DIM; g.textAlign = 'center'; fit(T('or'), 41.5, m + 12.5, 9, 3.4, 600);
+    keycap('A', 51, m + 12.5); keycap('D', 61, m + 12.5);
+    g.fillStyle = INK; g.textAlign = 'left'; fit(T('move'), 68, m + 12.5, 28, 3.8, 600);
+    center(T('ctl'), m + 21, 3.3, INK, 600);
+    // 게임이 다른 페이지 안에 들어 있으면 한 번 눌러야 키가 들어온다
+    if (!document.hasFocus()) center(T('focus'), m + 26, 3.4, RED, 700);
+  }
+  g.globalAlpha = 0.72 + 0.28 * Math.sin(tPlay * 5);
+  center(T(COARSE ? 'startTouch' : 'start'), m + 32, 4.8, LIME);
+  g.globalAlpha = 1;
+  if (save.plays > 0) center(T('career', fmt(save.plays), fmt(save.best), rankName(rankOf(save.xp))) + (save.streak > 1 && save.day === dayKey() ? ' · ' + T('streak', save.streak) : ''), m + 38.5, 3.4, INK, 600);
+  center(COARSE ? T('dailyTip').replace(' (T)', '') : T('dailyTip'), m + 43.5, 3, DIM, 600);
+  // 아래쪽 단추(로봇 양옆)
+  const y1 = HU - 25, y2 = HU - 16, bh = 7.6;
+  button('boss', 3, HU - 34, 94, bh, save.bossBest ? T('bossBtnBest', save.bossBest.toFixed(1)) : T('bossBtn'), startBoss, { color: RED });
+  button('daily', 3, y1, 35, bh, T('daily', dayLabel()), () => startGame(true), { color: GOLD });
+  button('badges', 3, y2, 35, bh, T('badges', badgeCount(), BADGES.length), () => { panel = 'badges'; }, { color: LIME });
+  if (links) {
+    button('yt', 62, y1, 35, bh, T('youtube'), () => openLink(URL_CHANNEL), { color: INK });
+    button('contact', 62, y2, 35, bh, T('contact'), () => openLink(URL_CONTACT), { color: INK });
+  }
+  if (!langLocked) button('lang', 79, 3, 18, 6.4, T('langBtn'), () => setLang(lang === 'ko' ? 'en' : 'ko'), { color: DIM, size: 3.2 });
+}
+function drawOverBoss() {
+  const m = HU * 0.5;
+  g.fillStyle = 'rgba(5,5,7,0.94)'; g.fillRect(0, 0, 100, HU);
+  center(T(bossWon ? 'bossWin' : 'bossLose'), m - 50, 8.5, bossWon ? LIME : RED);
+  center(T('bossHead') + ' · ' + T('pts', fmt(save.plays)).replace(/^[^·]*· /, ''), m - 42, 3.6, DIM, 600);
+  center(bossWon ? bossTime.toFixed(1) + T('bossSec') : Math.ceil(battery) + '%', m - 29, 17, INK);
+  center(bossWon ? T('bossResult', bossTime.toFixed(1), bossDrops) : T('bossResultLose', bossDrops, Math.ceil(battery)), m - 17, 3.6, INK, 600);
+  center(newBest ? T('bossNewBest') : save.bossBest ? T('bossBest', save.bossBest.toFixed(1)) : T('bossNoBest'), m - 11, 3.8, newBest ? LIME : DIM, 700);
+  // 로봇의 한마디
+  g.globalAlpha = Math.min(1, overT * 2.2);
+  g.fillStyle = '#17171F'; g.strokeStyle = bossWon ? LIME : RED; g.lineWidth = 0.6; rr(6, m - 4, 88, 15, 3); g.fill(); g.stroke();
+  g.fillStyle = bossWon ? LIME : RED; rr(10, m - 6.5, 15, 5, 2.4); g.fill();
+  g.fillStyle = '#0B0B0F'; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(T('bossRobot'), 17.5, m - 3.9, 12, 3.2, 800);
+  g.fillStyle = INK; g.textAlign = 'center'; g.textBaseline = 'middle'; fit('“' + robotLine() + '”', 50, m + 4.2, 82, 5, 800);
+  g.globalAlpha = 1;
+  drawRobot(50, m + 15, rankOf(save.xp), false);
+  button('share', 8, m + 38, 40, 7.6, T('share'), shareResult, { color: INK });
+  button('back', 52, m + 38, 40, 7.6, T('bossBack'), quitToTitle, { color: LIME });
+  if (overT > 0.7) { g.globalAlpha = 0.72 + 0.28 * Math.sin(overT * 5); center(T('bossAgain'), m + 52, 5.2, RED); g.globalAlpha = 1; }
+}
+function drawOver() {
+  if (bossMode) { drawOverBoss(); return; }
+  const m = HU * 0.5;
+  g.fillStyle = 'rgba(5,5,7,0.94)'; g.fillRect(0, 0, 100, HU);
+  center(T('over'), m - 53, 8.5, RED);
+  center((daily ? T('dailyHud') + ' · ' : '') + (left ? T('overLeft') + ' · ' + overWhy : overWhy) + (mod ? ' · ' + mod[lang][0] : ''), m - 45.5, 3.6, DIM, 600);
+  center(fmt(score), m - 33.5, 17, INK);
+  center(T('pts', fmt(save.plays)) + ' · ' + (newBest ? T('newBest') : T('best', fmt(save.best))), m - 22.5, 3.8, newBest ? LIME : DIM, 700);
+  center(T('stat1', caught, Math.floor(tPlay)) + ' · ' + T('stat2', stat.bug, stat.miss), m - 17, 3.3, INK, 600);
+  if (daily) center(T('dailyBest', fmt(save.dailyBest)), m - 12.4, 3.2, GOLD, 700);
+  // 주인의 한마디
+  const v = VERDICTS[verdict], nv = VERDICTS[verdict + 1], pop = Math.min(1, overT * 2.2);
+  g.globalAlpha = pop;
+  g.fillStyle = '#17171F'; g.strokeStyle = verdict >= 6 ? LIME : verdictNew ? GOLD : '#3A3A46'; g.lineWidth = 0.6; rr(6, m - 9.5, 88, 17, 3); g.fill(); g.stroke();
+  g.fillStyle = verdict >= 6 ? LIME : GOLD; rr(10, m - 12, 15, 5, 2.4); g.fill();
+  g.fillStyle = '#0B0B0F'; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(T('boss'), 17.5, m - 9.4, 12, 3.2, 800);
+  center('“' + v[lang] + '”', m - 2.2, 5.4, verdict >= 6 ? LIME : INK);
+  center(nv ? T('bossNext', fmt(nv.min - score)) + ' · ' + T('heard', heardCount(), VERDICTS.length) : T('bossTop'), m + 4, 3.1, DIM, 600);
+  g.globalAlpha = 1;
+  // 직급: 누적 점수로 오른다
+  const rk = rankOf(save.xp), nx = RANKS[rk + 1];
+  drawRobot(16, m + 12.9, rk, true);   // 재개: 아래 "새 도장" 줄이 바퀴에 닿아서 로봇을 0.6칸 올리고 그 줄을 0.9칸 내렸다
+  g.textAlign = 'left'; g.fillStyle = rk > rankBefore ? GOLD : INK;
+  fit(rk > rankBefore ? T('promoted', rankName(rankBefore), rankName(rk)) : T('rank', rankName(rk)), 30, m + 15, 64, 4.2, 800);
+  g.fillStyle = '#2A2A35'; rr(30, m + 18.6, 64, 2.2, 1.1); g.fill();
+  const f = nx ? (save.xp - RANKS[rk].xp) / (nx.xp - RANKS[rk].xp) : 1;
+  g.fillStyle = LIME; rr(30, m + 18.6, 64 * Math.min(1, f) * Math.min(1, overT * 1.5), 2.2, 1.1); g.fill();
+  g.fillStyle = DIM; fit(nx ? T('rankNext', rankName(rk + 1), fmt(nx.xp - save.xp)) : T('rankMax'), 30, m + 24, 64, 3.2, 600);
+  // 새로 받은 도장과 다음 목표
+  if (newBadges.length) center(T('newBadge', newBadges.slice(0, 3).map((id) => BADGES.find((b) => b.id === id)[lang][0]).join(', ') + (newBadges.length > 3 ? ' +' + (newBadges.length - 3) : '')), m + 33.4, 3.5, GOLD, 800);
+  const next = BADGES.find((b) => !save.badges[b.id]);
+  center(next ? T('nextGoal', next[lang][1]) : T('allBadges'), m + 37.9, 3.5, LIME, 700);
+  button('share', 8, m + 41, 40, 7.6, T('share'), shareResult, { color: INK });
+  button('badges', 52, m + 41, 40, 7.6, T('badges', badgeCount(), BADGES.length), () => { panel = 'badges'; }, { color: LIME });
+  if (overT > 0.7) { g.globalAlpha = 0.72 + 0.28 * Math.sin(overT * 5); center(T('again'), m + 54.5, 5.2, LIME); g.globalAlpha = 1; }
+  if (links) {
+    button('yt', 8, m + 60, 40, 6.6, T('youtube'), () => openLink(URL_CHANNEL), { color: DIM, size: 3.3 });
+    button('contact', 52, m + 60, 40, 6.6, T('contact'), () => openLink(URL_CONTACT), { color: DIM, size: 3.3 });
+  }
+}
+function drawBadges() {
+  btns = [];
+  g.fillStyle = '#060608'; g.fillRect(-1, 0, 102, HU);
+  const row = Math.min(7.4, (HU - 65) / BADGES.length), top = Math.max(1.5, (HU - 61 - row * BADGES.length) / 2);
+  center(T('badgeHead') + ' ' + badgeCount() + '/' + BADGES.length, top + 6, 6.4, LIME);
+  const rk = rankOf(save.xp);
+  center(T('rank', rankName(rk)) + ' · ' + T('careerLine', fmt(save.xp), fmt(save.plays), fmt(save.tasks)) + (save.bossPlays ? T('bossIncl', fmt(save.bossPlays)) : ''), top + 13, 3.2, INK, 600);
+  // 직급 여덟 단계의 로봇(아직 못 오른 직급은 흐리게)
+  for (let i = 0; i < RANKS.length; i++) {
+    const x = 9 + i * 11.7;
+    g.save(); g.translate(x, top + 19.5); g.scale(0.5, 0.5); g.globalAlpha = i <= rk ? 1 : 0.22; drawRobot(0, 0, i, true); g.restore();
+    g.globalAlpha = i <= rk ? 1 : 0.4; g.fillStyle = i === rk ? LIME : DIM; g.textAlign = 'center'; g.textBaseline = 'middle'; fit(rankName(i), x, top + 30.6, 11, 2.6, 700); g.globalAlpha = 1;
+  }
+  // 주인의 한마디: 들은 것만 보인다
+  const hv = VERDICTS.map((v, i) => (save.heard[i] ? '“' + v[lang] + '”' : '“???”'));
+  center(T('heard', heardCount(), VERDICTS.length), top + 36, 3.2, GOLD, 800);
+  for (let i = 0; i < hv.length; i++) { g.fillStyle = save.heard[i] ? INK : DIM; g.textAlign = 'left'; fit(hv[i], i % 2 ? 53 : 8, top + 40.2 + Math.floor(i / 2) * 3.4, 41, 2.9, 600); }
+  for (let i = 0; i < BADGES.length; i++) {
+    const b = BADGES[i], got = !!save.badges[b.id], y = top + 59 + i * row;
+    g.strokeStyle = got ? LIME : DIM; g.lineWidth = 0.5; g.fillStyle = got ? LIME : 'rgba(0,0,0,0)';
+    g.beginPath(); g.arc(9, y, 2.1, 0, 7); g.fill(); g.stroke();
+    if (got) { g.strokeStyle = '#0B0B0F'; g.lineWidth = 0.7; g.beginPath(); g.moveTo(7.9, y); g.lineTo(8.8, y + 0.9); g.lineTo(10.2, y - 0.9); g.stroke(); }
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = got ? INK : DIM;
+    fit(b[lang][0], 14.5, y + 0.2, 30, 3.6, 800);
+    g.fillStyle = got ? DIM : INK; fit(b[lang][1], 47, y + 0.2, 50, 3.3, 600);
+  }
+  center(T('close'), Math.min(HU - 2.5, top + 59 + BADGES.length * row + 0.5), 3.4, LIME, 700);
+}
+// 옆 칸: 가로로 넓은 화면(컴퓨터, 게임 사이트의 틀)에서는 경기장 양옆이 비어 있었다. 왼쪽에 직급·도장·주인의 한마디, 오른쪽에 도감과 조작을 둔다
+function drawSide() {
+  if (fx / u < 66) return;
+  g.textBaseline = 'middle';
+  const xl = -64, rk = rankOf(save.xp), nx = RANKS[rk + 1];
+  // 좁은 틀(821×462, 휴대폰 가로)에서는 소리·멈춤 단추가 이 높이까지 내려온다. 그때는 제목이 단추에 닿기 전에 끝나게 줄인다(영어 제목이 단추 밑에 들어갔었다)
+  const hb = hudRects(), hbB = hb[1].y + hb[1].h + 1.5, hbW = hb[1].x - xl - 2;
+  g.textAlign = 'left'; g.fillStyle = LIME; fit(T('title'), xl, 36, 36 - 3.6 < hbB ? Math.min(46, hbW) : 46, 6.4, 800);
+  g.fillStyle = DIM; fit(T('credit'), xl, 42.5, 42.5 - 1.8 < hbB ? Math.min(46, hbW) : 46, 2.9, 600);
+  drawRobot(xl + 9, 51, rk, true);
+  g.textAlign = 'left'; g.fillStyle = INK; fit(T('rank', rankName(rk)), xl + 22, 55, 36, 4.2, 800);
+  g.fillStyle = '#2A2A35'; rr(xl + 22, 58.6, 36, 2, 1); g.fill();
+  g.fillStyle = LIME; rr(xl + 22, 58.6, 36 * Math.min(1, nx ? (save.xp - RANKS[rk].xp) / (nx.xp - RANKS[rk].xp) : 1), 2, 1); g.fill();
+  g.fillStyle = DIM; fit(nx ? T('rankNext', rankName(rk + 1), fmt(nx.xp - save.xp)) : T('rankMax'), xl + 22, 64, 36, 3, 600);
+  g.fillStyle = LIME; fit(T('badges', badgeCount(), BADGES.length), xl, 77, 56, 3.8, 800);
+  for (let i = 0; i < BADGES.length; i++) { g.beginPath(); g.arc(xl + 1.6 + i * 3.4, 83, 1.25, 0, 7); if (save.badges[BADGES[i].id]) { g.fillStyle = LIME; g.fill(); } else { g.strokeStyle = DIM; g.lineWidth = 0.35; g.stroke(); } }
+  g.fillStyle = GOLD; fit(T('heard', heardCount(), VERDICTS.length), xl, 94, 56, 3.8, 800);
+  for (let i = 0; i < VERDICTS.length; i++) {
+    const got = save.heard[i], goal = i === 6;
+    g.fillStyle = got ? (goal ? LIME : INK) : goal ? '#7C9A2A' : DIM;
+    fit((got || goal ? '“' + VERDICTS[i][lang] + '”' : '“???”') + (goal && !got ? '  ' + T('goalMark') : ''), xl, 100 + i * 4.7, 58, 3.2, got ? 700 : 600);
+  }
+  g.fillStyle = DIM; fit(T('attend', fmt(save.plays)) + ' · ' + T('best', fmt(save.best)) + (save.streak > 1 ? ' · ' + T('streak', save.streak) : ''), xl, 146, 58, 3, 600);
+  const xr = 107;
+  g.fillStyle = INK; g.textAlign = 'left'; fit(T('guide', guideCount(), GUIDE.length + GUIDE_EV.length), xr, 10, 56, 3.8, 800);
+  for (let i = 0; i < GUIDE.length; i++) {
+    const k = GUIDE[i], y = 19 + i * 8.6, got = save.seen[k];
+    g.save(); g.translate(xr + 7, y); g.scale(0.55, 0.55); g.globalAlpha = got ? 1 : 0.18;
+    drawItem(k === 'task' ? { type: 'task', x: 0, y: 0, w: 24, h: 9, text: T('task') } : k === 'urgent' ? { type: 'task', urgent: true, x: 0, y: 0, w: 20, h: 9, text: T('urgent') } : k === 'gold' ? { type: 'gold', x: 0, y: 0, w: 18, h: 9 } : k === 'cancel' ? { type: 'cancel', x: 0, y: 0, w: 24, h: 9, text: T('cancel') } : { type: k, x: 0, y: 0, w: 10, h: 10 });
+    g.restore(); g.globalAlpha = 1;
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = got ? INK : DIM; fit(got ? T('g_' + k) : '???', xr + 17, y + 0.2, 44, 3.1, 600);
+  }
+  g.fillStyle = INK; fit(T('events'), xr, 92, 56, 3.6, 800);
+  for (let i = 0; i < GUIDE_EV.length; i++) { const got = save.seen['e_' + GUIDE_EV[i]]; g.fillStyle = got ? INK : DIM; fit(got ? T('e_' + GUIDE_EV[i]) : '???', xr, 98.5 + i * 5, 60, 3.1, 600); }
+  const mseen = MODS.filter((m) => save.seen['m_' + m.id]).length;
+  g.fillStyle = INK; fit(T('mods', mseen, MODS.length), xr, 122.5, 56, 3.6, 800);
+  for (let i = 0; i < MODS.length; i++) { const got = save.seen['m_' + MODS[i].id], cur = state === 'play' && mod === MODS[i]; g.fillStyle = cur ? GOLD : got ? INK : DIM; fit(got ? MODS[i][lang][0] : '???', xr + (i % 2) * 31, 128.5 + Math.floor(i / 2) * 4.4, 29, 3, cur ? 800 : 600); }
+  g.fillStyle = DIM; fit(T('keys1'), xr, 149, 62, 3, 600); fit(T('keys2'), xr, 153.5, 62, 3, 600);
+}
+function drawPause() {
+  g.fillStyle = 'rgba(5,5,7,0.8)'; g.fillRect(0, 0, 100, HU);
+  const m = HU * 0.5;
+  center(T('paused'), m - 22, 10, INK);
+  if (!touchUser) center(T('pauseHint'), m - 13, 3.6, DIM, 600);   // 재개: 손가락으로 하는 사람에게는 자판·마우스 안내를 보이지 않는다
+  if (mod) center(T('modHead') + ' · ' + mod[lang][0] + ': ' + mod[lang][1], m + 34, 3.3, GOLD, 700);
+  button('resume', 25, m - 6, 50, 10, T('resume'), () => setPaused(false), { color: LIME, size: 4.6 });
+  button('sound2', 25, m + 7, 50, 9, T(soundOn ? 'soundOn' : 'soundOff'), () => setSound(!soundOn), { color: soundOn ? INK : DIM, size: 4 });
+  button('quit', 25, m + 19, 50, 9, T('quit'), quitToTitle, { color: DIM, size: 4 });
+}
+// 단계마다 바닥에서 올라오는 빛의 색이 바뀐다(밤 → 새벽 → 주말)
+const STAGE = ['#0B0B0F', '#0E2A5A', '#3A1060', '#5A1030', '#7A3A10', '#0A4A40'];
+function stageColor() { if (state !== 'play') return null; if (left) return STAGE[5]; const i = Math.min(4, Math.floor((level() - 1) / 2)); return i ? STAGE[i] : null; }
+
+function draw() {
+  btns = [];
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#050507'; g.fillRect(0, 0, vw, vh);
+  g.save();
+  g.translate(fx, 0); g.scale(u, u);
+  g.fillStyle = BG; g.fillRect(0, 0, 100, HU);
+  const sc = stageColor();
+  if (sc) { const sg = g.createLinearGradient(0, HU * 0.25, 0, HU); sg.addColorStop(0, 'rgba(0,0,0,0)'); sg.addColorStop(1, sc); g.globalAlpha = 0.55; g.fillStyle = sg; g.fillRect(0, 0, 100, HU); g.globalAlpha = 1; }
+  // 흐르는 점(빨라질수록 길어진다)
+  const sp = state === 'play' ? 1 / fallTimeNow() : 0.25;
+  g.fillStyle = slowT > 0 && state === 'play' ? '#4A3A22' : '#22222C';
+  const still = paused || hoverHold;
+  for (const d of dots) {
+    if (!still) { d.y += sp * d.s * lastDt * 0.6; if (d.y > 1) { d.y -= 1; d.x = Math.random() * 100; } }
+    g.fillRect(d.x, d.y * HU, 0.5, 1.5 + sp * d.s * 5);
+  }
+  g.save(); g.beginPath(); g.rect(0, 0, 100, HU); g.clip(); drawTowers(); g.restore();
+  // 바닥
+  g.fillStyle = '#1A1A22'; g.fillRect(0, HU - 7, 100, 7);
+  g.fillStyle = '#2A2A35'; g.fillRect(0, HU - 7, 100, 0.4);
+  if (fx > 1) { g.fillRect(-0.3, 0, 0.3, HU); g.fillRect(100, 0, 0.3, HU); }
+  if (shake > 0) g.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+  if (missFlash > 0 && state === 'play') { g.fillStyle = `rgba(255,77,94,${missFlash * 1.6})`; g.fillRect(0, HU - 7, 100, 7); }
+  if (state === 'play') drawTalk();
+  drawHint();
+  for (const it of items) drawItem(it);
+  if (state === 'play' && bossMode) {   // 주인 모드: 떨어뜨릴 자리
+    const c = bossPower < 1 ? RED : GOLD;
+    g.strokeStyle = c; g.globalAlpha = 0.18; g.lineWidth = 0.4; g.setLineDash([1.5, 2]); g.beginPath(); g.moveTo(bossCursor, 30); g.lineTo(bossCursor, HU - 26); g.stroke(); g.setLineDash([]);
+    g.globalAlpha = 1; g.fillStyle = c; g.beginPath(); g.moveTo(bossCursor - 3.2, 24.5); g.lineTo(bossCursor + 3.2, 24.5); g.lineTo(bossCursor, 29.5); g.closePath(); g.fill();
+    if (!touchUser && tPlay < 6) { g.globalAlpha = Math.min(1, (6 - tPlay)); center(T('bossKeys'), HU - 30, 3.2, DIM, 600); g.globalAlpha = 1; }
+    // 재개: 되는 대로 누르면 못 이긴다(검토가 재 봤다). 화면만 보고는 까닭을 알 수 없어서 요령 한 줄을 처음 9초 동안 보인다. 규칙과 수치는 그대로다
+    if (tPlay > 3.6 && tPlay < 9) { g.globalAlpha = Math.min(1, (tPlay - 3.6) * 2, 9 - tPlay) * 0.9; center(T('bossTip'), 34, 3.6, GOLD, 700); g.globalAlpha = 1; }
+  }
+  // 연속으로 받은 카드가 쟁반에 쌓인다
+  const stack = state === 'title' ? 0 : Math.min(combo, 10);
+  if (state === 'play' && combo >= (maxMult() - 1) * 5) { g.fillStyle = `rgba(200,255,46,${0.10 + 0.06 * Math.sin(tPlay * 9)})`; rr(player.x - 13, HU - 24 - 2.2 - 11 * 2.6, 26, 11 * 2.6 + 2, 5); g.fill(); }
+  for (let i = 0; i < stack; i++) {
+    g.fillStyle = i % 2 ? LIME2 : LIME;
+    rr(player.x - 7 + Math.sin(i * 1.9) * 1.6, HU - 24 - 2.2 - (i + 1) * 2.6, 14, 2.2, 0.6); g.fill();
+  }
+  drawRobot();
+  for (const p of parts) {
+    g.globalAlpha = Math.max(0, 1 - p.t / 1.1); g.fillStyle = p.color;
+    if (p.card) { g.save(); g.translate(p.x, p.y); g.rotate(p.rot); g.fillRect(-7, -1.1, 14, 2.2); g.restore(); }
+    else g.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
+  }
+  g.globalAlpha = 1;
+  for (const p of pops) {
+    if (p.t < 0) continue;
+    g.globalAlpha = 1 - p.t / 0.8; g.fillStyle = p.color; g.textAlign = 'center'; g.textBaseline = 'middle';
+    fit(p.text, Math.max(14, Math.min(86, p.x)), p.y, 60, 5, 800);
+  }
+  g.globalAlpha = 1;
+  if (evIs('fog') && state === 'play') {
+    const a = Math.min(1, (EV_DUR.fog - ev.t) * 2, ev.t * 2), fg = g.createLinearGradient(0, 0, 0, HU * 0.5);
+    fg.addColorStop(0, 'rgba(38,38,48,1)'); fg.addColorStop(0.78, 'rgba(38,38,48,1)'); fg.addColorStop(1, 'rgba(38,38,48,0)');
+    g.globalAlpha = a; g.fillStyle = fg; g.fillRect(0, 0, 100, HU * 0.5);
+    g.fillStyle = '#4A4A58'; for (let i = 0; i < 5; i++) rr(12 + i * 17, HU * 0.2 + Math.sin(tPlay * 2 + i) * 1.5, 10, 6, 3), g.fill();
+    center(T('fog') + ' · ' + T('fogSub'), HU * 0.3, 4, '#9A9AAC', 700);   // 가운데 알림이 이 가림막 뒤에 있어서, 이름을 가림막 위에 한 번 더 쓴다
+    g.globalAlpha = 1;
+  }
+  if (flash > 0) { g.fillStyle = `rgba(255,77,94,${flash * 1.2})`; g.fillRect(0, 0, 100, HU); }
+  if (state !== 'title') drawHud();
+  if (state === 'title') drawTitle();
+  if (state === 'over') drawOver();
+  if (state === 'play' && paused) drawPause();
+  if (panel === 'badges') drawBadges();
+  else drawHudBtns();
+  drawSide();
+  if (hoverHold && state === 'play') { g.globalAlpha = 0.9; center(T('hold'), HU * 0.5, 4.4, INK, 700); g.globalAlpha = 1; }
+  if (state !== 'play') drawTalk();
+  g.restore();
+}
+
+let last = performance.now(), lastDt = 0.016;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  lastDt = dt;
+  update(dt);
+  musicTick();
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+post('ready', hostInfo());
+</script>
+</body>
+</html>

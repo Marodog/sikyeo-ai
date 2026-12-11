@@ -137,6 +137,8 @@ body.play { height: 100vh; height: 100dvh; display: flex; flex-direction: column
 .playbar span { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .playbar .keys { display: none; color: var(--text); }
 .playbar .goal { color: var(--accent); font-weight: 700; flex: 0 0 auto; }
+.playbar .rank { flex: 0 0 auto; white-space: nowrap; font-weight: 700; }
+@media (max-width: 520px) { .playbar .goal:has(~ .rank) { display: none; } }
 .playbar .goal ~ .name, .playbar .name:has(~ .goal) { display: none; }
 .goal { color: var(--dim); }
 .goal b { color: var(--accent); }
@@ -167,3 +169,5 @@ details.more[open] > summary { border-color: var(--line); color: var(--dim); }
 .contact-lines { line-height: 2.2; }
 .addr { color: var(--text); font-family: var(--mono); font-size: 1rem; -webkit-user-select: all; user-select: all; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
 .hint { font-size: 0.85rem; }
+.soon { border: 1px dashed var(--dim); border-radius: 8px; padding: 14px 16px; color: var(--dim); }
+.soon b { color: var(--accent); margin-right: 8px; }
