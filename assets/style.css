@@ -120,6 +120,7 @@ pre.rawlog { margin: 12px 0 0; padding: 12px 14px; background: var(--panel); bor
 .video-btn { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); overflow: hidden; cursor: pointer; font: inherit; }
 .video-btn img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .video-btn span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--accent); color: var(--bg); font-family: var(--head); font-weight: 800; padding: 12px 22px; border-radius: 999px; white-space: nowrap; }
+a.video-btn { text-decoration: none; }
 .video iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; }
 
 .draft { margin: 18px 0 0; padding: 12px 16px; border: 2px dashed var(--danger); border-radius: 12px; color: var(--text); }
